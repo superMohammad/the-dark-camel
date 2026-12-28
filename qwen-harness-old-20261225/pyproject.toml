@@ -1,0 +1,23 @@
+[project]
+name = "qwen-harness"
+version = "0.1.0"
+description = "Plugin-style long-running agent harness for Qwen3 (Ollama) with graph, tracing, checkpoints and reflection."
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+web = ["requests>=2.31"]
+chart = ["matplotlib>=3.7"]
+
+[project.scripts]
+qwen-harness-web = "qwen_harness.web.server:main"
+
+[tool.setuptools.package-data]
+qwen_harness = ["web/static/*"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["qwen_harness*"]

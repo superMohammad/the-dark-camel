@@ -1,0 +1,134 @@
+"""Validated job specification. Every field a user can set is checked here, once."""
+
+from dataclasses import asdict, dataclass
+from typing import cast
+
+import jsonschema
+
+from qwen_harness import guard
+from qwen_harness.jsontypes import Json, JsonObject
+
+DEFAULT_SPEC: JsonObject = {
+    "agent": "pentest",
+    "goal": "",
+    "steps": [],
+    "disabled_tools": [],
+    "model": "orcarouter/Qwen3.8-27B-Uncensored:latest",
+    "base_url": "http://localhost:11434",
+    "context_window": 131072,
+    "max_output_tokens": 16384,
+    "whole_model_on_gpu": True,
+    "temperature": 0.6,
+    "thinking": True,
+    "request_timeout_seconds": 6 * 3600,
+    "max_thinking_tokens": 6000,
+    "max_minutes": None,
+    "max_turns": None,
+    "max_tool_calls_per_turn": None,
+    "compact_at_percent": 65,
+    "max_attempts": 3,
+    "same_result_limit": guard.SAME_RESULT_LIMIT,
+    "same_error_limit": guard.SAME_ERROR_LIMIT,
+    "stuck_limit": guard.STUCK_LIMIT,
+}
+
+_OPTIONAL_LIMIT: JsonObject = {"type": ["integer", "null"], "minimum": 1}
+_GUARD_LIMIT: JsonObject = {"type": "integer", "minimum": 1, "maximum": guard.CALLS_REMEMBERED}
+
+SPEC_SCHEMA: JsonObject = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": list(DEFAULT_SPEC),
+    "properties": {
+        "agent": {"type": "string", "minLength": 1},
+        "goal": {"type": "string", "maxLength": 20_000},
+        "steps": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {"type": "string", "pattern": r"\S", "maxLength": 100_000},
+        },
+        "disabled_tools": {"type": "array", "items": {"type": "string"}},
+        "model": {"type": "string", "minLength": 1},
+        "base_url": {"type": "string", "pattern": r"^http://[^/\s]+/?$"},
+        "context_window": {"type": "integer", "minimum": 8192, "maximum": 1_048_576},
+        "max_output_tokens": {"type": "integer", "minimum": 256},
+        "whole_model_on_gpu": {"type": "boolean"},
+        "temperature": {"type": "number", "minimum": 0, "maximum": 2},
+        "thinking": {"type": "boolean"},
+        "request_timeout_seconds": {"type": "integer", "minimum": 10},
+        "max_thinking_tokens": {"type": ["integer", "null"], "minimum": 200},
+        "max_minutes": _OPTIONAL_LIMIT,
+        "max_turns": _OPTIONAL_LIMIT,
+        "max_tool_calls_per_turn": _OPTIONAL_LIMIT,
+        "compact_at_percent": {"type": "integer", "minimum": 30, "maximum": 80},
+        "max_attempts": {"type": "integer", "minimum": 1, "maximum": 100},
+        "same_result_limit": _GUARD_LIMIT,
+        "same_error_limit": _GUARD_LIMIT,
+        "stuck_limit": _GUARD_LIMIT,
+    },
+}
+
+
+class SpecError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class JobSpec:
+    """None in a max_* field means unlimited."""
+
+    agent: str
+    goal: str
+    steps: tuple[str, ...]
+    disabled_tools: tuple[str, ...]
+    model: str
+    base_url: str
+    context_window: int
+    max_output_tokens: int
+    whole_model_on_gpu: bool
+    temperature: float
+    thinking: bool
+    request_timeout_seconds: int
+    max_thinking_tokens: int | None
+    max_minutes: int | None
+    max_turns: int | None
+    max_tool_calls_per_turn: int | None
+    compact_at_percent: int
+    max_attempts: int
+    same_result_limit: int
+    same_error_limit: int
+    stuck_limit: int
+
+
+def schema_problems(value: Json, schema: JsonObject) -> list[str]:
+    validator = jsonschema.Draft202012Validator(schema)
+    return [
+        f"{'.'.join(str(part) for part in error.absolute_path) or 'input'}: {error.message[:300]}"
+        for error in sorted(validator.iter_errors(value), key=lambda error: [str(part) for part in error.absolute_path])
+    ]
+
+
+def parse_spec(raw: Json, agent_settings: JsonObject) -> JobSpec:
+    """What the user chose wins over the agent's settings, which win over the defaults."""
+    if not isinstance(raw, dict):
+        raise SpecError("the request body must be a JSON object")
+    merged = {**DEFAULT_SPEC, **agent_settings, **raw}
+    if not merged["steps"]:
+        raise SpecError("Write what you want done first.")
+    problems = schema_problems(merged, SPEC_SCHEMA)
+    if problems:
+        raise SpecError("; ".join(problems))
+    if cast(int, merged["max_output_tokens"]) > cast(int, merged["context_window"]) // 4:
+        raise SpecError("The longest answer can be at most a quarter of the memory window, otherwise replies do not fit.")
+    return JobSpec(
+        **{
+            **merged,
+            "steps": tuple(step.strip() for step in cast(list[str], merged["steps"])),
+            "disabled_tools": tuple(cast(list[str], merged["disabled_tools"])),
+        }  # type: ignore[arg-type]
+    )
+
+
+def spec_to_json(spec: JobSpec) -> JsonObject:
+    return {**asdict(spec), "steps": list(spec.steps), "disabled_tools": list(spec.disabled_tools)}

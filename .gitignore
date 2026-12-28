@@ -1,0 +1,8 @@
+# Oversized archives (exceed GitHub 100MB limit) - kept locally, not pushed
+qwen-harness-DEEP DIAGNOSE.zip
+qwen-harness-full.zip
+qwen-harness.zip
+qwen-harness/benchmark_results.zip
+
+# Other local archives/backups
+*.tar.gz

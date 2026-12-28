@@ -1,0 +1,1 @@
+Stop this task and ask the person for help. Only for something you cannot get or decide yourself: a missing file, password, permission or decision, or a task that contradicts itself. Never for something that is only difficult. Never invent data to avoid calling this.

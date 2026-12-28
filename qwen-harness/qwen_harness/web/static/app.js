@@ -1,0 +1,563 @@
+import { $, el, link, markdown } from "./dom.js";
+import { GraphView } from "./graph.js";
+
+const css = getComputedStyle(document.documentElement);
+const color = (name) => css.getPropertyValue(`--${name}`).trim();
+const TYPES = {
+  trigger: { color: "ink", explain: "This is where you started the job. Everything after this follows from it." },
+  setup: { color: "dim", explain: "Getting ready: loading tools and making sure the model is available." },
+  task: { color: "cyan", legend: "Task", explain: "The model starts on this task. Below is exactly what it was told." },
+  think: { color: "violet", legend: "Thinking", explain: "The model read what was new, reasoned about it and chose what to do next." },
+  tool: { color: "pink", legend: "Using a tool", explain: "The model used a tool. Below is what it asked for and what came back." },
+  check: { color: "emerald", legend: "Checking", explain: "The app checked the result with code, without trusting the model’s word." },
+  trim: { color: "amber", legend: "Compacting memory", explain: "The conversation grew long, so older parts were compacted to make room. The task carried on without a break." },
+  finish: { color: "cyan", explain: "The end of the job." },
+};
+const NUMBERS = ["context_window", "max_output_tokens", "temperature", "max_attempts", "compact_at_percent", "max_thinking_tokens", "max_minutes", "max_turns", "max_tool_calls_per_turn"];
+const SWITCHES = ["whole_model_on_gpu", "thinking"];
+const RESUMABLE = ["failed", "blocked", "stopped", "interrupted"];
+const STATUS = { queued: "Waiting", running: "Working", done: "Finished", failed: "Did not succeed", blocked: "Needs your help", stopped: "Stopped", interrupted: "Interrupted" };
+const ACTIVE = new Set(["queued", "running"]);
+const KNOWN_RESULT = new Set(["answer", "files", "sources", "confidence", "open_questions", "risks"]);
+
+const app = { catalog: null, run: null, nodes: new Map(), selected: null, live: null, source: null, files: [], filesKey: "", loading: false, touchedTabs: false };
+
+const graph = new GraphView($("graph"), {
+  colors: {
+    ...Object.fromEntries(Object.entries(TYPES).map(([type, { color: name }]) => [type, color(name)])),
+    line: color("line-strong"), path: color("cyan"), ground: color("void"), ink: color("ink"), soft: color("soft"), problem: color("ember"),
+  },
+  onSelect: (id) => select(id, false),
+  onHover: showTip,
+  onCamera: (zoom, following) => {
+    $("zoom-level").value = `${Math.round(zoom * 100)}%`;
+    $("zoom-fit").setAttribute("aria-pressed", following);
+  },
+});
+
+async function api(path, body, method = "POST") {
+  const options = body === undefined ? {} : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch {
+    throw new Error("The app is not answering. Is it still running in the terminal?");
+  }
+  const answer = await response.json();
+  if (!response.ok) throw new Error(answer.error);
+  return answer;
+}
+
+const clock = (seconds) => {
+  const whole = Math.max(0, Math.floor(seconds));
+  const tail = String(whole % 60).padStart(2, "0");
+  const minutes = Math.floor(whole / 60);
+  return minutes < 60 ? `${minutes}:${tail}` : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${tail}`;
+};
+const when = (seconds) => new Date(seconds * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const fileUrl = (file) => `/api/runs/${app.run.id}/file?path=${encodeURIComponent(file.path)}&v=${file.changed}`;
+const size = (bytes) => (bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1)} MB`);
+
+/* ---------- Views ---------- */
+
+function show(view) {
+  for (const name of ["compose", "run"]) $(`view-${name}`).hidden = name !== view;
+  document.body.classList.toggle("in-run", view === "run");
+  document.body.classList.remove("menu-open");
+}
+
+async function route() {
+  const [page, id] = location.hash.slice(1).split("/");
+  closeRun();
+  if (page === "run" && id) await openRun(id);
+  else {
+    show("compose");
+    $("steps").querySelector("textarea")?.focus();
+  }
+  await refreshHistory();
+}
+
+const go = (hash) => (location.hash === `#${hash}` ? route() : (location.hash = hash));
+
+/* ---------- Left side ---------- */
+
+async function refreshHistory() {
+  const { runs } = await api("/api/runs");
+  $("history").replaceChildren(
+    ...runs.map((run) =>
+      el("li", {}, el("button", { onclick: () => go(`run/${run.id}`), "aria-current": String(run.id === app.run?.id) },
+        el("strong", {}, run.spec.steps[0]),
+        el("span", { "data-status": run.status }, STATUS[run.status]), el("span", {}, ` ${when(run.created)}`)))),
+  );
+  if (!runs.length) $("history").append(el("li", { class: "hint" }, "Jobs you start will be listed here."));
+}
+
+async function refreshHealth() {
+  const box = $("health");
+  try {
+    const form = $("job-form").elements;
+    const health = await api(`/api/health?${new URLSearchParams({ base_url: form.base_url.value, model: form.model.value || app.catalog.defaults.model })}`);
+    const chosen = form.model.value || app.catalog.defaults.model;
+    if (health.reachable) {
+      const names = [...new Set([chosen, ...health.installed])];
+      if (names.join() !== [...form.model.options].map((option) => option.value).join()) {
+        form.model.replaceChildren(...names.map((name) => el("option", { value: name }, name)));
+        form.model.value = chosen;
+      }
+    }
+    const problems = [...health.problems, ...app.catalog.problems];
+    box.replaceChildren(
+      ...problems.map((text) => el("p", { class: "bad" }, text)),
+      ...(health.facts.length ? health.facts : health.reachable ? ["Ollama is ready. The model loads when a job starts."] : []).map((text) => el("p", {}, text)),
+    );
+  } catch (error) {
+    box.replaceChildren(el("p", { class: "bad" }, error.message));
+  }
+}
+
+/* ---------- New job ---------- */
+
+function currentAgent() {
+  return app.catalog.agents.find((agent) => agent.name === $("job-form").elements.agent.value) ?? app.catalog.agents[0];
+}
+
+/** The form always shows what this agent will really use: the defaults with the agent's own settings on top. */
+function agentChanged() {
+  const form = $("job-form").elements;
+  const agent = currentAgent();
+  const values = { ...app.catalog.defaults, ...agent.settings };
+  for (const name of NUMBERS) form[name].value = values[name] ?? "";
+  for (const name of SWITCHES) form[name].checked = values[name];
+  form.base_url.value = values.base_url;
+  form.model.replaceChildren(el("option", { value: values.model }, values.model));
+  form.timeout_hours.value = values.request_timeout_seconds / 3600;
+  $("tool-list").replaceChildren(...app.catalog.tools.filter((tool) => agent.tools.includes(tool.name)).map((tool) =>
+    el("label", { class: "check" }, el("input", { type: "checkbox", name: "tool", value: tool.name, checked: true }), tool.title)));
+  $("agent-file").textContent = agent.file;
+  $("agent-limits").textContent = [
+    agent.commands ? `Commands it can run: ${agent.commands.join(", ")}.` : "It can run every command installed here, inside the sandbox.",
+    agent.internet ? "" : "Commands have no internet. The web tools still work.",
+    agent.checks.length ? `Results are checked by: ${agent.checks.join(", ")}.` : "",
+  ].filter(Boolean).join(" ");
+  const task = $("steps").querySelector("textarea");
+  if (task) task.placeholder = agent.example ? `For example: ${agent.example}` : "";
+}
+
+function addStep() {
+  const steps = $("steps");
+  const first = steps.children.length === 0;
+  const area = el("textarea", {
+    name: "step", "aria-label": first ? "What to do" : "Follow-up step", maxLength: 100000,
+    placeholder: first ? "" : "For example: Turn the findings into a one-page summary.",
+    onkeydown: (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) $("job-form").requestSubmit(); },
+  });
+  const step = el("div", { class: "step" },
+    first ? null : el("div", { class: "step-head" }, el("span", {}, "Then, using the result above"),
+      el("button", { type: "button", class: "quiet", onclick: () => step.remove() }, "Remove")),
+    area);
+  steps.append(step);
+  area.focus();
+}
+
+function buildForm() {
+  const { agents } = app.catalog;
+  $("agents").replaceChildren(...agents.map((agent, index) =>
+    el("label", {}, el("input", { type: "radio", name: "agent", value: agent.name, checked: index === 0, onchange: agentChanged }),
+      el("strong", {}, agent.title), el("span", {}, agent.description))));
+  $("steps").replaceChildren();
+  addStep();
+  agentChanged();
+}
+
+function readForm() {
+  const form = $("job-form").elements;
+  const limit = (name) => (form[name].value === "" ? null : Number(form[name].value));
+  const required = (name) => (form[name].value === "" ? app.catalog.defaults[name] : Number(form[name].value));
+  return {
+    agent: currentAgent().name,
+    goal: form.goal.value.trim(),
+    steps: [...$("steps").querySelectorAll("textarea")].map((area) => area.value.trim()).filter(Boolean),
+    disabled_tools: [...document.querySelectorAll("input[name=tool]:not(:checked)")].map((box) => box.value),
+    model: form.model.value,
+    base_url: form.base_url.value.trim(),
+    context_window: required("context_window"),
+    max_output_tokens: required("max_output_tokens"),
+    temperature: required("temperature"),
+    max_attempts: required("max_attempts"),
+    whole_model_on_gpu: form.whole_model_on_gpu.checked,
+    thinking: form.thinking.checked,
+    request_timeout_seconds: Math.round(Number(form.timeout_hours.value || 6) * 3600),
+    max_thinking_tokens: limit("max_thinking_tokens"),
+    max_minutes: limit("max_minutes"),
+    max_turns: limit("max_turns"),
+    max_tool_calls_per_turn: limit("max_tool_calls_per_turn"),
+    compact_at_percent: required("compact_at_percent"),
+  };
+}
+
+async function start(event) {
+  event.preventDefault();
+  if ($("start").disabled) return;
+  $("start").disabled = true;
+  $("form-error").hidden = true;
+  try {
+    const run = await api("/api/runs", readForm());
+    $("steps").replaceChildren();
+    addStep();
+    agentChanged();
+    go(`run/${run.id}`);
+  } catch (error) {
+    $("form-error").textContent = error.message;
+    $("form-error").hidden = false;
+  } finally {
+    $("start").disabled = false;
+  }
+}
+
+/* ---------- A run ---------- */
+
+function closeRun() {
+  app.source?.close();
+  clearTimeout(app.retry);
+  Object.assign(app, { source: null, run: null, selected: null, live: null, files: [], filesKey: "", touchedTabs: false });
+  app.nodes.clear();
+  $("activity").replaceChildren();
+  $("tip").hidden = true;
+}
+
+async function openRun(id) {
+  show("run");
+  try {
+    app.run = await api(`/api/runs/${id}`);
+  } catch (error) {
+    show("compose");
+    $("form-error").textContent = error.message;
+    $("form-error").hidden = false;
+    return;
+  }
+  graph.clear();
+  app.loading = true;
+  activate("activity");
+  renderRun();
+  connect(id);
+}
+
+function connect(id) {
+  const source = new EventSource(`/api/runs/${id}/events`);
+  app.source = source;
+  source.addEventListener("node", (event) => {
+    const node = JSON.parse(event.data);
+    app.nodes.set(node.id, node);
+    graph.upsert(node);
+    renderActivity(node);
+    if (node.id === app.selected) renderDetails();
+    schedule();
+  });
+  source.addEventListener("live", (event) => {
+    app.live = JSON.parse(event.data);
+    if (app.live.node === app.selected) renderDetails();
+    schedule();
+  });
+  source.addEventListener("run", (event) => {
+    const before = app.run.status;
+    app.run = JSON.parse(event.data);
+    if (app.loading) {
+      app.loading = false;
+      graph.settle();
+    }
+    const ended = !ACTIVE.has(app.run.status);
+    if (ended && !app.touchedTabs && (app.run.status === "done" || ACTIVE.has(before))) activate("result");
+    schedule();
+    refreshHistory().catch(() => {});
+  });
+  source.addEventListener("end", () => source.close());
+  source.onerror = () => {
+    $("run-now").textContent = "Lost the connection to the app. Trying again…";
+    if (source.readyState === EventSource.CLOSED && app.source === source) app.retry = setTimeout(() => connect(id), 3000);
+  };
+}
+
+function schedule() {
+  if (app.scheduled) return;
+  app.scheduled = requestAnimationFrame(() => {
+    app.scheduled = null;
+    if (app.run) renderRun();
+  });
+}
+
+const runningNode = () => [...app.nodes.values()].findLast((node) => node.status === "running");
+
+function nowText() {
+  const { run } = app;
+  const node = runningNode();
+  if (run.status === "queued") return node?.title ?? "Waiting to start";
+  if (run.status !== "running") return `${STATUS[run.status]}${run.message ? `. ${run.message.split("\n")[0]}` : ""}`;
+  if (!node) return "Working";
+  if (node.type === "think") {
+    const live = app.live?.node === node.id ? app.live : null;
+    if (!live) return "Reading what it has so far";
+    return live.content ? "Writing" : "Thinking about what to do next";
+  }
+  return `${node.title}${summary(node) ? `: ${summary(node)}` : ""}`;
+}
+
+function renderRun() {
+  const { run } = app;
+  const nodes = [...app.nodes.values()];
+  $("run-title").textContent = run.spec.steps[0];
+  $("run-title").title = run.spec.steps.join("\n");
+  $("run-now").textContent = nowText();
+  $("run-now").title = run.message;
+  $("fig-turns").textContent = nodes.filter((node) => node.type === "think").length;
+  $("fig-tools").textContent = nodes.filter((node) => node.type === "tool").length;
+  $("fig-memory").textContent = `${Math.round(nodes.findLast((node) => node.facts.memory_used !== undefined)?.facts.memory_used ?? 0)}%`;
+  $("stop").hidden = !ACTIVE.has(run.status);
+  $("resume").hidden = !RESUMABLE.includes(run.status);
+  const live = ACTIVE.has(run.status);
+  $("fig-limit-box").hidden = !live;
+  if (live && document.activeElement !== $("fig-limit")) $("fig-limit").value = run.spec.max_minutes ?? "";
+  renderClock();
+  renderResult();
+  const done = nodes.filter((node) => node.type === "tool" && node.status !== "running").length;
+  const key = `${run.id} ${run.status} ${done}`;
+  if (key !== app.filesKey) {
+    app.filesKey = key;
+    refreshFiles(run.id).catch(() => { app.filesKey = ""; });
+  }
+}
+
+function renderClock() {
+  const { run } = app;
+  if (run) $("fig-time").textContent = clock(run.started ? (run.ended ?? Date.now() / 1000) - run.started : 0);
+}
+
+async function refreshFiles(id) {
+  const { files } = await api(`/api/runs/${id}/files`);
+  if (app.run?.id !== id) return;
+  app.files = files;
+  renderResult();
+}
+
+const tail = (text) => (text.length >= 1500 ? `…${text}` : text);
+const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
+
+function summary(node) {
+  if (node.type === "tool") {
+    const input = parse(node.input) ?? {};
+    const text = input.query ?? input.url ?? input.path ?? input.command ?? input.expression ?? input.name ?? input.code ?? "";
+    return String(text).split("\n").map((line) => line.trim()).find((line) => line && !/^(import|from) /.test(line)) ?? "";
+  }
+  if (node.type === "trigger") return node.input;
+  if (node.type === "finish" || node.type === "trim") return node.status === "running" ? "" : (parse(node.output)?.answer ?? node.output).split("\n")[0];
+  if (node.type === "check") return node.output.split("\n")[0];
+  if (node.type === "think") return node.output.replace(/^(Thinking|Says|Decides to use)\n/, "").split("\n")[0];
+  return "";
+}
+
+function renderActivity(node) {
+  const list = $("activity");
+  const pane = $("pane-activity");
+  const atEnd = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 60;
+  const seconds = node.ended ? node.ended - node.started : null;
+  const button = el("button", { class: node.status, "aria-current": String(node.id === app.selected), onclick: () => select(node.id, true) },
+    el("i", { style: `--c:var(--${TYPES[node.type].color})` }), el("span", {}, node.title),
+    el("time", {}, seconds === null ? "now" : seconds >= 1 ? clock(seconds) : ""),
+    el("small", {}, summary(node)));
+  const old = list.querySelector(`[data-id="${node.id}"]`);
+  if (old) old.replaceChildren(button);
+  else list.append(el("li", { "data-id": node.id }, button));
+  if (atEnd) pane.scrollTop = pane.scrollHeight;
+}
+
+function select(id, center) {
+  app.selected = id;
+  graph.select(id, center);
+  for (const item of $("activity").children) item.firstChild.setAttribute("aria-current", String(item.dataset.id === id));
+  renderDetails();
+  if (id) {
+    app.touchedTabs = true;
+    activate("details");
+  }
+}
+
+function argumentBlocks(text) {
+  const value = parse(text);
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return [el("pre", {}, text)];
+  const names = { code: "Code it wrote", command: "Command", query: "Searched for", url: "Address", path: "File", content: "Text", answer: "Answer" };
+  const entries = Object.entries(value);
+  if (!entries.length) return [el("p", { class: "hint" }, "Nothing needed.")];
+  return entries.flatMap(([name, item]) => [
+    el("p", { class: "meta" }, names[name] ?? name.replaceAll("_", " ")),
+    el("pre", {}, typeof item === "string" ? item : JSON.stringify(item, null, 2)),
+  ]);
+}
+
+function renderDetails() {
+  const pane = $("pane-details");
+  const node = app.nodes.get(app.selected);
+  if (!node) {
+    pane.replaceChildren(el("p", { class: "hint" }, "Choose a dot on the map, or a line under Activity, to see exactly what went in and what came out."));
+    return;
+  }
+  const kept = pane.dataset.node === node.id ? [...pane.querySelectorAll("pre")].map((pre) => [pre.scrollTop, pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30]) : [];
+  const live = node.status === "running" && app.live?.node === node.id ? app.live : null;
+  const { facts } = node;
+  const meta = [
+    { running: "Happening now", ok: "", problem: "Ran into a problem", stopped: "Stopped" }[node.status],
+    new Date(node.started * 1000).toLocaleTimeString(),
+    node.ended && node.ended - node.started >= 1 ? `took ${clock(node.ended - node.started)}` : "",
+    facts.words_written ? `read ${facts.words_read.toLocaleString()} and wrote ${facts.words_written.toLocaleString()} tokens at ${facts.speed} per second` : "",
+  ].filter(Boolean).join(", ");
+  const output = live ? [live.thinking && `Thinking\n${tail(live.thinking)}`, live.content && `Says\n${tail(live.content)}`].filter(Boolean).join("\n\n") : node.output;
+  const result = node.type === "finish" || node.type === "check" ? null : output;
+  const file = node.type === "tool" ? app.files.find((item) => item.chart && node.output.includes(item.path)) : null;
+  const inputTitle = { trigger: "What you asked for", task: "What it was told", think: "What was new to it", check: "The result it handed in" }[node.type] ?? "What went in";
+  const outputTitle = { trigger: "Settings", think: "What it thought and decided", check: "Verdict" }[node.type] ?? "What came out";
+  const input = node.input.trim() ? [el("h3", {}, inputTitle), ...(node.type === "tool" || node.type === "check" ? argumentBlocks(node.input) : [el("pre", {}, node.input)])] : [];
+  const outcome = [
+    el("h3", {}, outputTitle),
+    file ? el("a", { class: "chart", href: fileUrl(file), target: "_blank" }, el("img", { src: fileUrl(file), alt: "Chart made in this step" })) : null,
+    output.trim() ? el("pre", {}, result ?? output) : el("p", { class: "hint" }, node.status === "running" ? "Waiting for the first words…" : "Nothing."),
+  ];
+  pane.replaceChildren(
+    el("h2", {}, node.title), el("p", { class: "meta" }, meta), el("p", { class: "explain" }, TYPES[node.type].explain),
+    ...(node.type === "think" ? [...outcome.filter(Boolean), ...input] : [...input, ...outcome.filter(Boolean)]),
+  );
+  pane.dataset.node = node.id;
+  [...pane.querySelectorAll("pre")].forEach((pre, index) => {
+    if (kept[index]) pre.scrollTop = kept[index][1] && live ? pre.scrollHeight : kept[index][0];
+  });
+}
+
+function renderOneResult(result) {
+  const extra = Object.entries(result).filter(([name]) => !KNOWN_RESULT.has(name));
+  const shown = [...extra, ["confidence", result.confidence === undefined ? undefined : `${Math.round(result.confidence * 100)}%`]].filter(([, value]) => value !== undefined);
+  const list = (title, items) => (items?.length ? [el("h3", {}, title), el("ul", { class: "list" }, ...items.map((item) => el("li", {}, item)))] : []);
+  const sources = (result.sources ?? []).map((source) => (/^https?:\/\/\S+$/.test(source) ? link(source, source) : source));
+  return [
+    el("dl", { class: "numbers" }, ...shown.map(([name, value]) => el("div", {}, el("dt", {}, name.replaceAll("_", " ")), el("dd", {}, String(value))))),
+    markdown(result.answer ?? JSON.stringify(result, null, 2)),
+    ...list("Risks", result.risks), ...list("Still uncertain", result.open_questions), ...list("Sources", sources),
+  ];
+}
+
+function renderResult() {
+  const { run, files } = app;
+  const key = JSON.stringify([run.id, run.status, run.message, run.results, files]);
+  if (key === app.resultKey) return;
+  app.resultKey = key;
+  const charts = files.filter((file) => file.chart);
+  const steps = run.results.flatMap((result, index) => [
+    ...(run.spec.steps.length > 1 ? [el("h2", { class: "step-title" }, `Step ${index + 1}`), el("p", { class: "step-task", title: run.spec.steps[index] }, run.spec.steps[index])] : []),
+    ...renderOneResult(result),
+  ]);
+  $("pane-result").replaceChildren(
+    ...[
+      run.status !== "done" && run.message ? el("p", { class: "notice" }, run.message) : null,
+      RESUMABLE.includes(run.status) ? el("label", { class: "answer" }, run.status === "blocked" ? "Your answer" : "Anything it should know (optional)",
+        el("textarea", { id: "answer", name: "answer", rows: 3 }), el("span", { class: "hint" }, "It is passed on when you press Continue. To give it a file, copy it into ", el("code", {}, run.folder))) : null,
+      !run.results.length && ACTIVE.has(run.status) ? el("p", { class: "hint" }, "The answer appears here when the job is finished. Files show up as soon as they are made.") : null,
+      ...charts.map((file) => el("a", { class: "chart", href: fileUrl(file), target: "_blank" }, el("img", { src: fileUrl(file), alt: file.path.split("/").at(-1) }))),
+      ...steps,
+      ...(files.length ? [el("h3", {}, "Files"), el("ul", { class: "files" }, ...files.map((file) => el("li", {}, link(fileUrl(file), file.path.replace("/work/", "")), el("span", {}, size(file.size)))))] : []),
+    ].filter(Boolean),
+  );
+}
+
+function activate(name) {
+  for (const other of ["activity", "details", "result"]) {
+    $(`tab-${other}`).setAttribute("aria-selected", String(other === name));
+    $(`pane-${other}`).hidden = other !== name;
+  }
+  if (name === "activity") $("pane-activity").scrollTop = $("pane-activity").scrollHeight;
+}
+
+function showTip(node, point) {
+  const tip = $("tip");
+  tip.hidden = !node;
+  if (!node) return;
+  tip.replaceChildren(el("strong", {}, node.title), el("p", {}, summary(node).slice(0, 140)));
+  const box = $("graph").getBoundingClientRect();
+  tip.style.left = `${Math.min(point.x + 14, box.width - tip.offsetWidth - 8)}px`;
+  tip.style.top = `${Math.min(point.y + 14, box.height - tip.offsetHeight - 8)}px`;
+}
+
+async function act(action) {
+  const button = $(action);
+  button.disabled = true;
+  try {
+    const { id } = app.run;
+    await api(`/api/runs/${id}/${action}`, action === "resume" ? { answer: $("answer")?.value ?? "" } : {});
+    if (action === "resume") {
+      app.source?.close();
+      app.touchedTabs = false;
+      activate("activity");
+      connect(id);
+    }
+  } catch (error) {
+    $("run-now").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function setLimit() {
+  const input = $("fig-limit");
+  const raw = input.value.trim();
+  const minutes = raw === "" ? null : Number(raw);
+  if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1)) {
+    $("run-now").textContent = "The time limit must be a whole number of minutes of at least 1, or empty for no limit.";
+    input.value = app.run.spec.max_minutes ?? "";
+    return;
+  }
+  try {
+    const updated = await api(`/api/runs/${app.run.id}`, { max_minutes: minutes }, "PATCH");
+    app.run.spec = updated.spec;
+  } catch (error) {
+    $("run-now").textContent = error.message;
+    input.value = app.run.spec.max_minutes ?? "";
+  }
+}
+
+/* ---------- Wiring ---------- */
+
+$("legend").replaceChildren(...Object.values(TYPES).filter((type) => type.legend).map((type) => el("li", { style: `--c:var(--${type.color})` }, type.legend)));
+$("new-job").onclick = () => go("new");
+$("add-step").onclick = addStep;
+$("job-form").onsubmit = start;
+$("job-form").elements.base_url.onchange = refreshHealth;
+$("job-form").elements.model.onchange = refreshHealth;
+$("menu").onclick = () => document.body.classList.toggle("menu-open");
+$("view-run").addEventListener("pointerdown", (event) => { if (!event.target.closest("#menu")) document.body.classList.remove("menu-open"); });
+$("stop").onclick = () => act("stop");
+$("resume").onclick = () => act("resume");
+$("fig-limit").onchange = setLimit;
+$("fig-limit").onkeydown = (event) => { if (event.key === "Enter") $("fig-limit").blur(); };
+$("zoom-in").onclick = () => graph.zoomBy(1.3);
+$("zoom-out").onclick = () => graph.zoomBy(1 / 1.3);
+$("zoom-fit").onclick = () => graph.fit();
+const tabs = ["activity", "details", "result"];
+for (const name of tabs) {
+  $(`tab-${name}`).onclick = () => { app.touchedTabs = true; activate(name); };
+  $(`tab-${name}`).onkeydown = (event) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!step) return;
+    const next = $(`tab-${tabs[(tabs.indexOf(name) + step + 3) % 3]}`);
+    next.focus();
+    next.click();
+  };
+}
+addEventListener("hashchange", route);
+setInterval(renderClock, 1000);
+setInterval(refreshHealth, 20000);
+
+try {
+  app.catalog = await api("/api/catalog");
+  buildForm();
+  renderDetails();
+  await route();
+  refreshHealth();
+} catch (error) {
+  $("form-error").textContent = error.message;
+  $("form-error").hidden = false;
+}

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>qwen-harness · execution graph</title>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+
+<aside class="sidebar" id="sidebar">
+  <div class="sidebar-head">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <div><div class="brand-name">qwen-harness</div><div class="brand-sub">agent deck</div></div>
+    </div>
+    <button class="icon-btn" id="sidebar-toggle" title="Hide panel" aria-label="Hide panel">‹</button>
+  </div>
+
+  <section class="side-section">
+    <div class="side-title">Start a new run</div>
+    <form id="launch-form" class="form">
+      <label class="field">
+        <span class="field-label">Say what you want the agent to do</span>
+        <textarea name="task" rows="4" placeholder="Example: Find the current price of Apple stock and draw a chart with a 20-day moving average."></textarea>
+        <span class="field-hint">In plain English. One concrete task.</span>
+      </label>
+
+      <label class="field">
+        <span class="field-label">Why (optional)</span>
+        <input type="text" name="goal" placeholder="Short reason — guides the agent's style." />
+      </label>
+
+      <details class="field-group">
+        <summary>Advanced</summary>
+        <label class="field"><span class="field-label">Model</span>
+          <input type="text" name="model" value="orcarouter/Qwen3.8-27B-Uncensored:latest" /></label>
+        <label class="field"><span class="field-label">Ollama URL</span>
+          <input type="text" name="base_url" value="http://localhost:11434" /></label>
+        <label class="field"><span class="field-label">Skills to load</span>
+          <input type="text" name="use_skills" placeholder="general,financial_analyst" /></label>
+        <label class="field"><span class="field-label">Memory scope</span>
+          <input type="text" name="recall_scope" value="global" /></label>
+        <label class="field"><span class="field-label">Skills folder</span>
+          <input type="text" name="skills_dir" value="skills" /></label>
+        <label class="field"><span class="field-label">Plugins folder</span>
+          <input type="text" name="plugins_dir" value="plugins" /></label>
+        <div class="row-2">
+          <label class="field"><span class="field-label">Context window</span>
+            <input type="number" name="context_window" value="131072" /></label>
+          <label class="field"><span class="field-label">Max output</span>
+            <input type="number" name="max_output_tokens" value="16384" /></label>
+        </div>
+        <div class="row-2">
+          <label class="field"><span class="field-label">Temperature</span>
+            <input type="number" name="temperature" step="0.05" value="0" /></label>
+          <label class="field"><span class="field-label">Timeout (s)</span>
+            <input type="number" name="request_timeout_seconds" value="21600" /></label>
+        </div>
+        <div class="row-2">
+          <label class="field"><span class="field-label">Max steps (0=∞)</span>
+            <input type="number" name="max_steps_per_session" value="0" /></label>
+          <label class="field"><span class="field-label">Max tools/turn (0=∞)</span>
+            <input type="number" name="max_tool_calls_per_turn" value="0" /></label>
+        </div>
+      </details>
+
+      <button type="submit" class="btn-primary">Launch</button>
+    </form>
+  </section>
+
+  <section class="side-section">
+    <div class="side-title">Runs</div>
+    <ul id="runs" class="run-list"></ul>
+  </section>
+
+  <section class="side-section legend">
+    <div class="side-title">Legend</div>
+    <ul class="legend-list">
+      <li><span class="lg-dot" style="--c:var(--accent)"></span><div><b>Session</b><span>A fresh working attempt.</span></div></li>
+      <li><span class="lg-dot" style="--c:var(--violet)"></span><div><b>Thinking</b><span>The AI reasoned about the problem.</span></div></li>
+      <li><span class="lg-dot" style="--c:var(--pink)"></span><div><b>Used a tool</b><span>Web, Python, chart, files…</span></div></li>
+      <li><span class="lg-dot" style="--c:var(--radiant)"></span><div><b>Lesson / success</b><span>Something worth remembering.</span></div></li>
+      <li><span class="lg-dot" style="--c:var(--ember)"></span><div><b>Setback</b><span>Failure or retry.</span></div></li>
+      <li><span class="lg-dot" style="--c:var(--mixed)"></span><div><b>Memory trim</b><span>Agent compressed its memory.</span></div></li>
+    </ul>
+  </section>
+</aside>
+
+<main class="stage">
+  <header class="stage-top">
+    <button class="icon-btn" id="sidebar-show" title="Show panel" aria-label="Show panel" hidden>›</button>
+    <div class="now">
+      <span class="now-chip" id="now-chip">idle</span>
+      <span class="now-text" id="now-text">Launch a run from the panel on the left.</span>
+    </div>
+    <div class="top-metrics">
+      <div class="metric"><div class="k">Steps</div><div class="v mono" id="m-steps">—</div></div>
+      <div class="metric"><div class="k">Sessions</div><div class="v mono" id="m-sessions">—</div></div>
+      <div class="metric"><div class="k">Tools used</div><div class="v mono" id="m-tools">—</div></div>
+      <div class="metric"><div class="k">Tokens</div><div class="v mono" id="m-tokens">—</div></div>
+    </div>
+  </header>
+
+  <section class="canvas-wrap">
+    <div class="canvas-head">
+      <h2 class="h-canvas">Execution graph <span class="muted mono" id="graph-count">0 steps</span></h2>
+      <div class="canvas-hints mono">drag to pan · wheel or buttons to zoom · click a node to inspect · drag a node to pin</div>
+    </div>
+    <svg id="graph" class="graph"></svg>
+    <div class="graph-controls" id="graph-controls" aria-label="Graph controls">
+      <button class="gc-btn" id="gc-in"  title="Zoom in">+</button>
+      <button class="gc-btn" id="gc-out" title="Zoom out">−</button>
+      <button class="gc-btn" id="gc-fit" title="Fit all nodes">⛶</button>
+      <button class="gc-btn" id="gc-reset" title="Reset view">↺</button>
+      <div class="gc-zoom mono" id="gc-zoom">100%</div>
+    </div>
+    <div class="empty-state" id="empty-state">
+      <div class="empty-title">No events yet</div>
+      <div class="empty-sub">Launch a run and nodes will appear here as the agent thinks and acts.</div>
+    </div>
+  </section>
+
+  <section class="dock">
+    <div class="dock-tabs">
+      <button class="tab active" data-tab="inspect">Node details</button>
+      <button class="tab" data-tab="charts">Charts</button>
+      <button class="tab" data-tab="files">Files</button>
+      <button class="tab" data-tab="result">Final result</button>
+    </div>
+    <div class="dock-body">
+      <div class="tab-pane active" data-pane="inspect">
+        <div id="inspector-empty" class="dock-empty">Click a node in the graph to see what the AI did there.</div>
+        <div id="inspector" class="inspector" hidden>
+          <div class="insp-head">
+            <div class="insp-dot" id="insp-dot"></div>
+            <div><div class="insp-title" id="insp-title">—</div><div class="insp-sub mono" id="insp-sub">—</div></div>
+          </div>
+          <div class="insp-plain" id="insp-plain">—</div>
+          <div class="insp-section">
+            <div class="h-mini">Inputs</div>
+            <pre class="mono box" id="insp-in">—</pre>
+          </div>
+          <div class="insp-section">
+            <div class="h-mini">Outputs</div>
+            <pre class="mono box" id="insp-out">—</pre>
+          </div>
+          <details class="insp-section">
+            <summary class="h-mini clickable">Raw event JSON</summary>
+            <pre class="mono box" id="insp-raw">—</pre>
+          </details>
+        </div>
+      </div>
+      <div class="tab-pane" data-pane="charts">
+        <div id="charts" class="charts-grid"></div>
+        <div id="charts-empty" class="dock-empty">Any charts the agent makes will appear here.</div>
+      </div>
+      <div class="tab-pane" data-pane="files">
+        <ul id="files" class="file-list"></ul>
+        <div id="files-empty" class="dock-empty">Files the agent writes will appear here.</div>
+      </div>
+      <div class="tab-pane" data-pane="result">
+        <pre class="mono box result-box" id="final-report">The final answer will appear here when the run ends.</pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

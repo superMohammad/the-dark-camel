@@ -8,7 +8,9 @@ fresh curl cannot carry a login cookie from one call to the next). Redirects are
 3xx and its Location stay visible. TLS is not verified, because assessment targets are often self-signed.
 
 Security: it only sends what the agent asks, stores responses bounded and truncated, and never executes
-anything it receives. State is keyed by the job folder, so one job cannot see another's session.
+anything it receives. State is keyed by the job folder, so one job cannot see another's session, and the
+session is registered with the job-resource registry so the run worker drops its cookies and headers when
+the job ends rather than letting them live on in the long-lived server process.
 """
 
 import http.client
@@ -18,6 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import cast
 
+from qwen_harness import resources
 from qwen_harness.catalog import Tool, ToolContext
 from qwen_harness.jsontypes import JsonObject
 from qwen_harness.workspace import Workspace
@@ -53,10 +56,15 @@ class Session:
 _SESSIONS: dict[str, Session] = {}
 
 
+def _forget(key: str) -> None:
+    _SESSIONS.pop(key, None)
+
+
 def _session(workspace: Workspace) -> Session:
     key = str(workspace.root.resolve())
     if key not in _SESSIONS:
         _SESSIONS[key] = Session()
+        resources.register(key, lambda: _forget(key))
     return _SESSIONS[key]
 
 

@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal, cast
 
-from qwen_harness import job, state
+from qwen_harness import job, resources, state
 from qwen_harness.cancel import Budget, CancelToken, Stopped
 from qwen_harness.catalog import load_catalog
 from qwen_harness.config import DEFAULT_SPEC, JobSpec, SpecError, parse_spec, spec_to_json
@@ -312,3 +312,6 @@ class RunManager:
             )
         finally:
             step_db.close()
+            # Resources a plugin opened for this job (browser, HTTP session, OOB listeners) are freed here,
+            # whether the job finished, was stopped or raised, so nothing leaks across the long-lived server.
+            resources.close(str((self._folder / run.id / "work").resolve()))

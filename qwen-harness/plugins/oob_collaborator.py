@@ -4,9 +4,12 @@ reverse-shell/callback connections.
 
 Security: binds to 127.0.0.1 only, each run gets an unguessable token, interactions and payloads are
 stored bounded and truncated, and received data is NEVER executed. It runs in the harness process
-(outside the sandbox); the sandbox shares the host network, so the target reaches it over loopback.
+(outside the sandbox); the sandbox shares the host network, so the target reaches it over loopback. Each
+collaborator's listeners are registered with the job-resource registry, so the run worker shuts them down
+when the job ends and the listening sockets and their threads do not leak across the server process.
 """
 
+import contextlib
 import secrets
 import socketserver
 import threading
@@ -14,6 +17,7 @@ import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler
 
+from qwen_harness import resources
 from qwen_harness.catalog import Tool, ToolContext
 from qwen_harness.jsontypes import JsonObject
 
@@ -38,6 +42,7 @@ class Collaborator:
     tcp_port: int
     interactions: list[Interaction] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    servers: list[socketserver.BaseServer] = field(default_factory=list)
 
     def record(self, kind: str, source: str, detail: str) -> None:
         with self.lock:
@@ -77,19 +82,31 @@ def _http_handler(collaborator: Collaborator) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def _serve_tcp(collaborator: Collaborator) -> None:
+def _tcp_handler(collaborator: Collaborator) -> type[socketserver.BaseRequestHandler]:
     class Handler(socketserver.BaseRequestHandler):
         def handle(self) -> None:
             data = self.request.recv(MAX_BODY_BYTES)
             collaborator.record("tcp", self.client_address[0], data.decode("utf-8", errors="replace"))
 
-    with _ThreadingTCPServer((HOST, collaborator.tcp_port), Handler) as server:
-        server.serve_forever()
+    return Handler
 
 
-def _serve_http(collaborator: Collaborator) -> None:
-    with _ThreadingTCPServer((HOST, collaborator.http_port), _http_handler(collaborator)) as server:
-        server.serve_forever()
+def _start_server(port: int, handler: type[socketserver.BaseRequestHandler]) -> _ThreadingTCPServer:
+    server = _ThreadingTCPServer((HOST, port), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _close(token: str) -> None:
+    with _STATE_LOCK:
+        collaborator = _STATE.pop(token, None)
+    if collaborator is None:
+        return
+    for server in collaborator.servers:
+        # shutdown() must run off the serving thread, which it does here (the run worker or atexit).
+        with contextlib.suppress(Exception):
+            server.shutdown()
+            server.server_close()
 
 
 def _free_port() -> int:
@@ -103,11 +120,13 @@ def _free_port() -> int:
 def _register(arguments: JsonObject, context: ToolContext) -> str:
     token = secrets.token_hex(TOKEN_BYTES)
     collaborator = Collaborator(token=token, http_port=_free_port(), tcp_port=_free_port())
+    collaborator.servers = [
+        _start_server(collaborator.http_port, _http_handler(collaborator)),
+        _start_server(collaborator.tcp_port, _tcp_handler(collaborator)),
+    ]
     with _STATE_LOCK:
         _STATE[token] = collaborator
-    for target in (_serve_http, _serve_tcp):
-        thread = threading.Thread(target=target, args=(collaborator,), daemon=True)
-        thread.start()
+    resources.register(str(context.workspace.root.resolve()), lambda: _close(token))
     time.sleep(0.2)
     return (
         f"Collaborator ready. token={token}\n"

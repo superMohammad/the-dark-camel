@@ -17,9 +17,24 @@ type DoneStatus = Literal["verified", "disputed"]
 DONE: tuple[StepStatus, ...] = ("verified", "disputed")
 
 # The latest schema the running build writes. Bump it and add a _MIGRATIONS entry for every schema change.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
-SCHEMA = """
+_ACCOUNTING = """
+CREATE TABLE IF NOT EXISTS accounting (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  model_calls INTEGER NOT NULL DEFAULT 0,
+  aux_calls INTEGER NOT NULL DEFAULT 0,
+  calls_without_usage INTEGER NOT NULL DEFAULT 0,
+  retries INTEGER NOT NULL DEFAULT 0,
+  model_ms INTEGER NOT NULL DEFAULT 0,
+  resumes INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+SCHEMA = (
+    """
 CREATE TABLE IF NOT EXISTS steps (
   id INTEGER PRIMARY KEY,
   content TEXT NOT NULL,
@@ -39,6 +54,8 @@ CREATE TABLE IF NOT EXISTS conversation (
   session TEXT NOT NULL
 );
 """
+    + _ACCOUNTING
+)
 
 def _add_disputed_status(db: sqlite3.Connection) -> None:
     """v1 -> v2: widen the steps status check to allow 'disputed'. SQLite cannot alter a CHECK, so the
@@ -55,8 +72,13 @@ def _add_disputed_status(db: sqlite3.Connection) -> None:
     )
 
 
+def _add_accounting(db: sqlite3.Connection) -> None:
+    """v2 -> v3: add the cumulative resource-accounting table."""
+    db.executescript(_ACCOUNTING)
+
+
 # target version -> a function that upgrades a database from the previous version in one transaction.
-_MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {2: _add_disputed_status}
+_MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {2: _add_disputed_status, 3: _add_accounting}
 
 
 class StateError(RuntimeError):
@@ -220,3 +242,56 @@ def save_progress(db: sqlite3.Connection, session: JsonObject) -> None:
 def load_conversation(db: sqlite3.Connection) -> Conversation | None:
     row = db.execute("SELECT between_tasks, session FROM conversation").fetchone()
     return Conversation(bool(row["between_tasks"]), cast(JsonObject, json.loads(row["session"]))) if row else None
+
+
+@dataclass(frozen=True)
+class Usage:
+    """What a job has consumed so far, summed across every model call including auxiliary ones. Persisted
+    per call, so it survives an interruption; calls_without_usage records calls whose token counts the
+    model did not report, so missing numbers are explicit rather than counted as zero."""
+
+    input_tokens: int
+    output_tokens: int
+    model_calls: int
+    aux_calls: int
+    calls_without_usage: int
+    retries: int
+    model_ms: int
+    resumes: int
+
+
+def add_usage(db: sqlite3.Connection, input_tokens: int, output_tokens: int, aux: bool, retries: int, seconds: float) -> None:
+    """Add one completed model call to the running totals. Auxiliary calls (review, summarise) are counted too."""
+    known = 1 if (input_tokens or output_tokens) else 0
+    db.execute(
+        "INSERT INTO accounting (id, input_tokens, output_tokens, model_calls, aux_calls, calls_without_usage, retries, model_ms)"
+        " VALUES (1, ?, ?, 1, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET"
+        " input_tokens = input_tokens + excluded.input_tokens,"
+        " output_tokens = output_tokens + excluded.output_tokens,"
+        " model_calls = model_calls + excluded.model_calls,"
+        " aux_calls = aux_calls + excluded.aux_calls,"
+        " calls_without_usage = calls_without_usage + excluded.calls_without_usage,"
+        " retries = retries + excluded.retries,"
+        " model_ms = model_ms + excluded.model_ms",
+        (input_tokens, output_tokens, 1 if aux else 0, 1 - known, retries, round(seconds * 1000)),
+    )
+
+
+def note_resume(db: sqlite3.Connection) -> None:
+    db.execute("INSERT INTO accounting (id, resumes) VALUES (1, 1) ON CONFLICT(id) DO UPDATE SET resumes = resumes + 1")
+
+
+def usage(db: sqlite3.Connection) -> Usage:
+    row = db.execute("SELECT * FROM accounting WHERE id = 1").fetchone()
+    if row is None:
+        return Usage(0, 0, 0, 0, 0, 0, 0, 0)
+    return Usage(
+        input_tokens=row["input_tokens"],
+        output_tokens=row["output_tokens"],
+        model_calls=row["model_calls"],
+        aux_calls=row["aux_calls"],
+        calls_without_usage=row["calls_without_usage"],
+        retries=row["retries"],
+        model_ms=row["model_ms"],
+        resumes=row["resumes"],
+    )

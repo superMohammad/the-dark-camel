@@ -115,6 +115,7 @@ class SessionSetup:
     live: Live
     label: str
     save: Callable[[SessionState], None]
+    account: Callable[[int, int, bool, int, float], None]  # input tokens, output tokens, auxiliary?, retries, seconds
 
 
 def new_state(system: str, brief: str, urls: tuple[str, ...], parents: tuple[str, ...]) -> SessionState:
@@ -239,11 +240,16 @@ def ask(
     schema: JsonObject | None,
     thinking: bool,
     halt_when: HaltWhen,
+    aux: bool,
 ) -> Reply:
+    retries = 0
+
     def on_retry(error: str) -> None:
+        nonlocal retries
+        retries += 1
         setup.trace.note("setup", "Lost the model for a moment, trying again", (node,), "", error)
 
-    return setup.client.chat(
+    reply = setup.client.chat(
         _options(setup.spec),
         messages,
         tools,
@@ -254,6 +260,8 @@ def ask(
         on_retry,
         halt_when,
     )
+    setup.account(reply.prompt_tokens, reply.output_tokens, aux, retries, reply.seconds)
+    return reply
 
 
 def never(progress: Progress) -> Halt | None:
@@ -295,7 +303,7 @@ def _think(setup: SessionSetup, state: SessionState, specs: Sequence[JsonObject]
     node = setup.trace.open("think", "Thinking", state.parents, new_input, {"step": setup.label})
     try:
         thinking = setup.spec.thinking and not state.act_now
-        reply = ask(setup, state.messages, node, specs, None, thinking, _halt_rule(setup.spec.max_thinking_tokens))
+        reply = ask(setup, state.messages, node, specs, None, thinking, _halt_rule(setup.spec.max_thinking_tokens), False)
     except Stopped:
         setup.trace.close(node, "stopped", "Thinking was stopped", "", {})
         raise
@@ -439,9 +447,9 @@ def _review(setup: SessionSetup, state: SessionState, result: JsonObject, node: 
     request = f"# Criteria\n{criteria}\n\n# Task\n{state.brief}\n\n# Result\n{pretty(result)}\n\n# Files\n{_readable(setup, result)}"
     messages = [text_message("system", setup.prompts["review"]), text_message("user", request)]
     halt = _halt_rule(setup.spec.max_thinking_tokens)
-    reply = ask(setup, messages, node, (), REVIEW_SCHEMA, setup.spec.thinking, halt)
+    reply = ask(setup, messages, node, (), REVIEW_SCHEMA, setup.spec.thinking, halt, True)
     if reply.halted or reply.cut_off:
-        reply = ask(setup, messages, node, (), REVIEW_SCHEMA, False, never)
+        reply = ask(setup, messages, node, (), REVIEW_SCHEMA, False, never, True)
     verdict = cast(JsonObject, json.loads(reply.message.content))
     problems = schema_problems(verdict, REVIEW_SCHEMA)
     if problems:
@@ -505,7 +513,7 @@ def _summary(setup: SessionSetup, state: SessionState, messages: Sequence[Messag
     crowded = used_tokens(setup, state) >= context.CROWDED * setup.spec.context_window
     source = context.mask(messages, archive, context.KEEP_TURNS[-1]) if crowded else messages
     request = text_message("user", setup.prompts["summarise"])
-    reply = ask(setup, [*source, request], node, tool_specs(setup), SUMMARY_SCHEMA, False, never)
+    reply = ask(setup, [*source, request], node, tool_specs(setup), SUMMARY_SCHEMA, False, never, True)
     try:
         form = json.loads(reply.message.content)
     except json.JSONDecodeError:

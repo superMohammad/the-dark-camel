@@ -164,6 +164,9 @@ def _setup(job: JobContext, step: state.Step) -> SessionSetup:
         live=job.live,
         label=str(step.id),
         save=lambda session: state.save_progress(job.db, state_to_json(session)),
+        account=lambda input_tokens, output_tokens, aux, retries, seconds: state.add_usage(
+            job.db, input_tokens, output_tokens, aux, retries, seconds
+        ),
     )
 
 

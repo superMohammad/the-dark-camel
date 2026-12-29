@@ -225,6 +225,7 @@ class RunManager:
         database = state.connect(self._folder / run_id / "state.db")
         try:
             state.reopen(database, answer)
+            state.note_resume(database)
         finally:
             database.close()
         trace = Trace(self.trace_path(run_id))

@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
@@ -10,6 +10,9 @@ from typing import Literal, cast
 from qwen_harness.jsontypes import JsonObject
 
 type StepStatus = Literal["open", "running", "verified", "failed", "blocked"]
+
+# The latest schema the running build writes. Bump it and add a _MIGRATIONS entry for every schema change.
+SCHEMA_VERSION = 1
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS steps (
@@ -31,6 +34,13 @@ CREATE TABLE IF NOT EXISTS conversation (
   session TEXT NOT NULL
 );
 """
+
+# target version -> a function that upgrades a database from the previous version in one transaction.
+_MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {}
+
+
+class StateError(RuntimeError):
+    """A job database cannot be opened: it is from a newer build, or it is unreadable."""
 
 
 @dataclass(frozen=True)
@@ -62,10 +72,44 @@ class Conversation:
 def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path, autocommit=True)
     db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys = ON")
-    db.execute("PRAGMA journal_mode = WAL")
-    db.executescript(SCHEMA)
+    try:
+        _prepare(db, path)
+    except Exception:
+        db.close()
+        raise
     return db
+
+
+def _prepare(db: sqlite3.Connection, path: Path) -> None:
+    """Bring the database to SCHEMA_VERSION, or refuse it rather than touch data it does not understand."""
+    try:
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("PRAGMA journal_mode = WAL")
+        version = cast(int, db.execute("PRAGMA user_version").fetchone()[0])
+    except sqlite3.DatabaseError as error:
+        raise StateError(f"the job database at {path} is unreadable and may be corrupt; it was left untouched ({error})") from error
+    if version > SCHEMA_VERSION:
+        raise StateError(
+            f"the job database at {path} was written by a newer build (schema {version}, this build knows "
+            f"{SCHEMA_VERSION}); it was left untouched. Update qwen-harness to open it."
+        )
+    if version == 0:
+        fresh = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'").fetchone() is None
+        if fresh:
+            db.executescript(SCHEMA)
+            db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            return
+        version = 1  # a database made before versioning carries the original schema
+        db.execute("PRAGMA user_version = 1")
+    for target in range(version + 1, SCHEMA_VERSION + 1):
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            _MIGRATIONS[target](db)
+            db.execute(f"PRAGMA user_version = {target}")
+            db.execute("COMMIT")
+        except sqlite3.Error:
+            db.execute("ROLLBACK")
+            raise
 
 
 def _step(row: sqlite3.Row) -> Step:

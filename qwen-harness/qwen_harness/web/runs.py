@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal, cast
 
-from qwen_harness import job, resources, state
+from qwen_harness import job, provenance, resources, state
 from qwen_harness.cancel import Budget, CancelToken, Stopped
 from qwen_harness.catalog import load_catalog
 from qwen_harness.config import DEFAULT_SPEC, JobSpec, SpecError, parse_spec, spec_to_json
@@ -150,6 +150,10 @@ class RunManager:
         created = time.time()
         run_id = f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(created))}-{uuid.uuid4().hex[:6]}"
         (self._folder / run_id / "work").mkdir(parents=True)
+        provenance.write(
+            self._folder / run_id, self._project, run_id, created, spec,
+            cast(JsonObject, raw), agent.settings, agent.checks,
+        )
         run = Run(
             id=run_id,
             status="queued",

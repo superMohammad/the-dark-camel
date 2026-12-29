@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Qwen Workspace — Premium dark</title>
+<style>
+/* ===================== Premium dark (Linear/Vercel-leaning) ===================== */
+:root{
+  --bg:#070709; --panel:#101015; --panel2:#15151b; --elev:#1b1b22; --chip:#1e1e25;
+  --ink:#f5f5f7; --soft:#a9a9b2; --dim:#70707a; --faint:#484851;
+  --line:rgba(255,255,255,.085); --line2:rgba(255,255,255,.15);
+  --hi:inset 0 1px 0 rgba(255,255,255,.05);
+  --glow:rgba(170,196,255,.16); --glow2:rgba(170,196,255,.08);
+  --shadow:0 1px 2px rgba(0,0,0,.5), 0 14px 40px rgba(0,0,0,.45);
+  --sans:"Inter",-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;color:var(--ink);font:14px/1.55 var(--sans);letter-spacing:-.006em;display:flex;overflow:hidden;
+  background:
+    radial-gradient(1100px 520px at 78% -12%, rgba(180,200,255,.05), transparent 60%),
+    radial-gradient(900px 500px at -5% 110%, rgba(255,255,255,.03), transparent 55%),
+    var(--bg);}
+h1,h2,h3,p,dl,dd,ul{margin:0;padding:0}ul{list-style:none}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:1px solid transparent;border-radius:9px;padding:8px 13px}
+:focus-visible{outline:2px solid var(--line2);outline-offset:2px}
+.mono{font-family:var(--mono)}
+.btn-solid{background:linear-gradient(180deg,#fafafa,#e8e8ea);color:#0a0a0b;font-weight:600;border-color:#fff;box-shadow:var(--hi),0 1px 2px rgba(0,0,0,.4)}
+.btn-solid:hover{filter:brightness(1.04)}
+.btn-ghost{border-color:var(--line2);color:var(--soft);background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,.01));box-shadow:var(--hi)}
+.btn-ghost:hover{color:var(--ink);border-color:rgba(255,255,255,.22)}
+.lbl{font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim);font-weight:600}
+
+/* hover hint */
+.ic{display:inline-grid;place-items:center;width:14px;height:14px;border:1px solid var(--line2);border-radius:50%;font-size:9px;color:var(--dim);cursor:help;position:relative;vertical-align:middle}
+.tip{border-bottom:1px dotted var(--faint);cursor:help;position:relative}
+.ic[data-tip]:hover::after,.tip[data-tip]:hover::after{
+  content:attr(data-tip);position:absolute;z-index:80;left:50%;top:calc(100% + 8px);transform:translateX(-50%);
+  width:max-content;max-width:250px;background:#1c1c22;color:var(--ink);border:1px solid var(--line2);
+  font:12px/1.5 var(--sans);font-weight:400;letter-spacing:0;text-transform:none;padding:8px 11px;border-radius:9px;
+  box-shadow:var(--shadow);white-space:normal;pointer-events:none}
+.tip[data-tip]:hover::after{left:0;transform:none}
+
+/* status dot (hue-free, with glow for live) */
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;position:relative;flex:none}
+.dot.done{background:var(--soft);box-shadow:0 0 0 1px rgba(255,255,255,.12)}
+.dot.run{background:#eef1ff;box-shadow:0 0 0 3px var(--glow2),0 0 12px 2px var(--glow);animation:pulse 1.8s ease-in-out infinite}
+.dot.bad{background:transparent;border:1.5px solid var(--soft)}
+.dot.bad::after{content:"";position:absolute;inset:2px;background:var(--soft);clip-path:polygon(20% 0,50% 30%,80% 0,100% 20%,70% 50%,100% 80%,80% 100%,50% 70%,20% 100%,0 80%,30% 50%,0 20%)}
+.dot.wait{background:transparent;border:1.5px dashed var(--faint)}
+@keyframes pulse{50%{box-shadow:0 0 0 5px var(--glow2),0 0 18px 4px var(--glow)}}
+
+/* ===================== sidebar ===================== */
+.rail{width:250px;flex:none;background:linear-gradient(180deg,rgba(255,255,255,.015),transparent),var(--panel);
+  border-right:1px solid var(--line);display:flex;flex-direction:column;padding:16px 12px;gap:4px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:650;font-size:14.5px;padding:4px 8px 12px;letter-spacing:-.01em}
+.brand .mark{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;font-size:13px;
+  background:linear-gradient(160deg,#26262e,#121216);border:1px solid var(--line2);box-shadow:var(--hi),0 0 18px rgba(170,196,255,.12)}
+.newjob{display:flex;align-items:center;gap:8px;justify-content:center;width:100%;margin-bottom:6px}
+.rail .lbl{padding:14px 8px 6px}
+.jobs{flex:1;overflow:auto;margin:0 -4px;display:flex;flex-direction:column;gap:2px}
+.job{display:flex;gap:11px;align-items:center;width:100%;text-align:left;padding:9px 10px;border-radius:10px;border:1px solid transparent}
+.job:hover{background:rgba(255,255,255,.03)}
+.job.active{background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.02));border-color:var(--line);box-shadow:var(--hi)}
+.job .meta{min-width:0}.job b{font-weight:550;font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.job span{font-size:11.5px;color:var(--dim)}
+.health{margin:6px 4px 0;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel2);box-shadow:var(--hi)}
+.health .row{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--soft)}
+.health .row+.row{margin-top:8px}
+.meter{height:5px;border-radius:3px;background:rgba(255,255,255,.07);overflow:hidden;margin-top:6px}
+.meter i{display:block;height:100%;background:linear-gradient(90deg,#8f9bbf,#e8ecff)}
+
+/* ===================== main ===================== */
+main{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.top{display:flex;align-items:center;gap:16px;padding:13px 20px;border-bottom:1px solid var(--line);
+  background:linear-gradient(180deg,rgba(255,255,255,.02),transparent)}
+.title{flex:1;min-width:0}
+.title h1{font-size:15px;font-weight:650;letter-spacing:-.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.title .path{font-size:12px;color:var(--dim);font-family:var(--mono)}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:5px 11px 5px 9px;border-radius:40px;font-size:12.5px;font-weight:550;
+  border:1px solid var(--line2);background:linear-gradient(180deg,rgba(170,196,255,.09),rgba(170,196,255,.02));box-shadow:var(--hi),0 0 20px rgba(170,196,255,.08)}
+.quickstats{display:flex;gap:4px}
+.quickstats .s{padding:4px 12px;border-radius:9px;background:var(--panel2);border:1px solid var(--line);box-shadow:var(--hi);text-align:center}
+.quickstats .s dt{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);display:flex;gap:4px;align-items:center;justify-content:center}
+.quickstats .s dd{font:600 15px/1.2 var(--mono);margin-top:1px}
+
+/* bento canvas */
+.canvas{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 332px;grid-template-rows:auto minmax(0,1fr);
+  gap:14px;padding:16px 18px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.022),transparent),var(--panel);border:1px solid var(--line);
+  border-radius:16px;box-shadow:var(--hi),var(--shadow);min-height:0}
+.card-h{display:flex;align-items:center;gap:10px;padding:14px 16px 0}
+.card-h h2{font-size:12.5px;font-weight:600;letter-spacing:.01em;color:var(--soft)}
+.card-h .r{margin-left:auto;font-size:11.5px;color:var(--dim)}
+
+/* --- HERO: Now running --- */
+.now{grid-column:1;grid-row:1;position:relative;overflow:hidden;padding:18px 20px}
+.now::before{content:"";position:absolute;inset:0;background:radial-gradient(420px 150px at 16% 0%,rgba(170,196,255,.10),transparent 70%);pointer-events:none}
+.now .top-shimmer{position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,rgba(170,196,255,.6),transparent);background-size:220px 100%;animation:sweep 3.2s linear infinite}
+@keyframes sweep{from{background-position:-220px 0}to{background-position:120% 0}}
+.now .head{display:flex;align-items:center;gap:10px;position:relative}
+.now .step-tag{font-size:12px;color:var(--soft)}
+.now .live{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-size:12px;color:#dfe4ff;
+  padding:4px 10px;border:1px solid rgba(170,196,255,.3);border-radius:40px;background:rgba(170,196,255,.07)}
+.now .body{display:flex;gap:16px;margin-top:14px;position:relative}
+.now .glyph{width:52px;height:52px;flex:none;border-radius:14px;display:grid;place-items:center;font-size:22px;
+  background:linear-gradient(160deg,#20212a,#121218);border:1px solid var(--line2);box-shadow:var(--hi),0 0 26px rgba(170,196,255,.18);animation:breathe 2.4s ease-in-out infinite}
+@keyframes breathe{50%{box-shadow:var(--hi),0 0 34px rgba(170,196,255,.3)}}
+.now .what{min-width:0;flex:1}
+.now .what h3{font-size:20px;font-weight:650;letter-spacing:-.02em}
+.now .what .sub{color:var(--soft);font-size:13px;margin-top:2px}
+.now .cmd{margin-top:12px;background:#09090c;border:1px solid var(--line);border-radius:10px;padding:11px 13px;
+  font:12.5px/1.6 var(--mono);color:#c9c9d2;box-shadow:inset 0 1px 0 rgba(255,255,255,.03)}
+.now .cmd .c{color:var(--dim)}
+.now .cmd .out{color:var(--soft)}
+.now .cur{display:inline-block;width:7px;height:15px;background:#dfe4ff;vertical-align:-2px;margin-left:2px;animation:blink 1.1s step-end infinite}
+@keyframes blink{50%{opacity:0}}
+.now .foot{display:flex;gap:18px;margin-top:13px;font-size:12px;color:var(--dim)}
+.now .foot b{color:var(--soft);font-family:var(--mono);font-weight:500}
+
+/* --- right column row1: steps progress --- */
+.steps{grid-column:2;grid-row:1;padding-bottom:16px}
+.seg{display:flex;flex-direction:column;gap:9px;padding:14px 16px 2px}
+.seg .s{display:flex;align-items:center;gap:11px}
+.seg .bar{flex:1;height:7px;border-radius:4px;background:rgba(255,255,255,.06);overflow:hidden;position:relative}
+.seg .bar i{display:block;height:100%;border-radius:4px}
+.seg .bar.done i{width:100%;background:linear-gradient(90deg,#5a5a66,#9a9aa6)}
+.seg .bar.run i{width:62%;background:linear-gradient(90deg,#8f9bbf,#eef1ff);box-shadow:0 0 14px rgba(170,196,255,.4)}
+.seg .bar.wait i{width:0}
+.seg .n{font-size:12.5px;color:var(--soft);white-space:nowrap}
+.seg .n small{color:var(--dim);font-size:11px}
+.cov{display:flex;flex-wrap:wrap;gap:6px;padding:12px 16px 2px}
+.cov span{font:11px/1 var(--mono);color:var(--soft);border:1px solid var(--line);background:var(--chip);border-radius:6px;padding:5px 7px}
+.cov span.on{color:var(--ink);border-color:var(--line2)}
+
+/* --- STREAM (workflow) --- */
+.stream{grid-column:1;grid-row:2;display:flex;flex-direction:column;min-height:0}
+.stream .scroll{overflow:auto;padding:4px 10px 14px;min-height:0;flex:1}
+.ph{display:flex;align-items:center;gap:10px;padding:16px 8px 8px;position:sticky;top:0;z-index:3;
+  background:linear-gradient(180deg,var(--panel) 72%,transparent)}
+.ph .k{font:600 10.5px/1 var(--mono);color:var(--dim);border:1px solid var(--line);background:var(--chip);border-radius:6px;padding:4px 6px}
+.ph h3{font-size:13px;font-weight:600}
+.ph .tag{margin-left:auto;font-size:11.5px;color:var(--dim)}
+.ph .tag .done{color:var(--soft)}
+
+.evt{display:grid;grid-template-columns:34px 1fr auto;gap:12px;align-items:center;padding:9px 10px;border-radius:12px;
+  cursor:pointer;position:relative;border:1px solid transparent}
+.evt+.evt,.ph+.evt{margin-top:2px}
+.evt::before{content:"";position:absolute;left:26px;top:-3px;height:7px;width:1px;background:var(--line)}
+.evt:first-of-type::before{display:none}
+.evt:hover{background:rgba(255,255,255,.028);border-color:var(--line)}
+.evt.sel{background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.015));border-color:var(--line2);box-shadow:var(--hi)}
+.evt.live{background:linear-gradient(90deg,rgba(170,196,255,.06),transparent);border-color:rgba(170,196,255,.18)}
+.evt .g{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-size:14px;
+  background:linear-gradient(160deg,#1a1a21,#101015);border:1px solid var(--line);box-shadow:var(--hi)}
+.evt.live .g{border-color:rgba(170,196,255,.3);box-shadow:var(--hi),0 0 16px rgba(170,196,255,.2)}
+.evt .tt{min-width:0}
+.evt .tt b{font-weight:550;font-size:13.5px;display:flex;align-items:center;gap:8px}
+.evt .tt .kind{font:10px/1 var(--mono);color:var(--dim);border:1px solid var(--line);border-radius:5px;padding:3px 5px}
+.evt .tt small{color:var(--dim);font-size:12px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.evt .right{display:flex;align-items:center;gap:12px;color:var(--dim);font:11.5px/1 var(--mono)}
+.evt .expand{grid-column:2/-1;margin-top:8px;display:none}
+.evt.open .expand{display:block}
+.evt.open{background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.015));border-color:var(--line2)}
+.io .lbl{margin:2px 0 5px}
+.io pre{margin:0 0 10px;font:12px/1.6 var(--mono);white-space:pre-wrap;color:#c7c7d0;background:#09090c;border:1px solid var(--line);border-radius:9px;padding:10px 12px}
+.evt.tail{opacity:.85;cursor:default;margin-top:4px}
+.evt.tail:hover{background:none;border-color:transparent}
+.evt.tail .g{border-style:dashed;background:none;box-shadow:none;color:var(--dim)}
+.evt.tail .tt b{color:var(--soft);font-weight:500}
+
+/* --- METRICS bento (right, row2) --- */
+.metrics{grid-column:2;grid-row:2;display:flex;flex-direction:column;gap:14px;min-height:0}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{background:linear-gradient(180deg,rgba(255,255,255,.022),transparent),var(--panel);border:1px solid var(--line);
+  border-radius:14px;box-shadow:var(--hi),var(--shadow);padding:12px 13px;position:relative;overflow:hidden}
+.tile dt{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);display:flex;gap:4px;align-items:center}
+.tile dd{font:600 22px/1.1 var(--mono);margin-top:7px;letter-spacing:-.02em}
+.tile .spark{position:absolute;right:10px;bottom:10px;opacity:.8}
+.ring{position:absolute;right:11px;top:11px}
+.panelcard{flex:1;min-height:0;display:flex;flex-direction:column}
+.findings{padding:4px 14px 14px;overflow:auto;flex:1;min-height:0}
+.find{display:flex;align-items:center;gap:11px;padding:10px 0;border-bottom:1px solid var(--line)}
+.find:last-child{border-bottom:0}
+.find .sev{font:600 10px/1 var(--mono);letter-spacing:.04em;padding:5px 7px;border-radius:6px;border:1px solid var(--line2);color:var(--ink);background:var(--chip)}
+.find .sev.hi{background:linear-gradient(180deg,rgba(255,255,255,.12),transparent);border-color:rgba(255,255,255,.3)}
+.find .ft{min-width:0}.find .ft b{font-weight:550;font-size:13px;display:block}
+.find .ft small{color:var(--dim);font-size:11.5px}
+.find .wstg{margin-left:auto;font:10.5px/1 var(--mono);color:var(--dim)}
+
+@media(max-width:1180px){.canvas{grid-template-columns:1fr}.steps,.metrics{grid-column:1}.quickstats{display:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+
+<aside class="rail">
+  <div class="brand"><span class="mark">◣</span> Qwen&nbsp;Workspace</div>
+  <button class="btn-solid newjob">＋ New job</button>
+  <div class="lbl">Jobs</div>
+  <div class="jobs">
+    <button class="job active"><span class="dot run"></span><span class="meta"><b>Juice Shop — full assessment</b><span>Working · just now</span></span></button>
+    <button class="job"><span class="dot done"></span><span class="meta"><b>DVWA — login bypass</b><span>Finished · 2h ago</span></span></button>
+    <button class="job"><span class="dot bad"></span><span class="meta"><b>API fuzzing run</b><span>Needs your help · yesterday</span></span></button>
+    <button class="job"><span class="dot done"></span><span class="meta"><b>Recon — staging host</b><span>Finished · 2d ago</span></span></button>
+    <button class="job"><span class="dot done"></span><span class="meta"><b>Crypto review — tokens</b><span>Finished · 3d ago</span></span></button>
+  </div>
+  <div class="health">
+    <div class="row"><span>Model</span><span class="mono" style="color:var(--ink)">Qwen3.8 · ready</span></div>
+    <div class="row"><span>GPU memory</span><span class="mono">22.4 / 24 GB</span></div>
+    <div class="meter"><i style="width:94%"></i></div>
+  </div>
+</aside>
+
+<main>
+  <header class="top">
+    <div class="title">
+      <h1>Juice Shop — full assessment</h1>
+      <div class="path">localhost:3000 · pentest agent</div>
+    </div>
+    <span class="pill"><span class="dot run"></span> Working</span>
+    <dl class="quickstats">
+      <div class="s"><dt>Elapsed</dt><dd>12:04</dd></div>
+      <div class="s"><dt>Turns <span class="ic" data-tip="One “turn” = the model reads what’s new, thinks, and takes one action.">i</span></dt><dd>34</dd></div>
+      <div class="s"><dt>Tools <span class="ic" data-tip="Each time the model ran a tool: a scan, a request, a script.">i</span></dt><dd>19</dd></div>
+    </dl>
+    <button class="btn-ghost">Stop</button>
+  </header>
+
+  <div class="canvas">
+
+    <!-- HERO: Now running -->
+    <section class="card now">
+      <div class="top-shimmer"></div>
+      <div class="head">
+        <span class="lbl">Now · Step 2 — Injection</span>
+        <span class="live"><span class="dot run"></span> live</span>
+      </div>
+      <div class="body">
+        <div class="glyph">▸</div>
+        <div class="what">
+          <h3>Running sqlmap</h3>
+          <div class="sub">Testing the product-search parameter for SQL injection <span class="tip" data-tip="A boolean-based blind technique: infer data from true/false differences in the response.">(boolean-blind)</span></div>
+          <div class="cmd">
+            <span class="c">$</span> sqlmap -u ".../rest/products/search?q=1" --technique=B --batch<br>
+            <span class="out">[12:03:58] testing 'AND boolean-based blind — WHERE or HAVING'</span><br>
+            <span class="out">[12:04:02] the parameter 'q' appears to be injectable</span><span class="cur"></span>
+          </div>
+          <div class="foot"><span>On this action <b>1m 14s</b></span><span>Turn <b>#34</b></span><span>Attempt <b>2 / 3</b></span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- right row1: step progress -->
+    <section class="card steps">
+      <div class="card-h"><h2>Progress</h2><span class="r">2 steps</span></div>
+      <div class="seg">
+        <div class="s"><span class="dot done"></span><div class="bar done"><i></i></div><span class="n">Recon <small>done</small></span></div>
+        <div class="s"><span class="dot run"></span><div class="bar run"><i></i></div><span class="n">Injection <small>working</small></span></div>
+      </div>
+      <div class="cov">
+        <span class="on">WSTG-INFO</span><span class="on">WSTG-INPV</span><span>WSTG-ATHZ</span><span>WSTG-SESS</span><span>WSTG-CRYP</span>
+      </div>
+    </section>
+
+    <!-- STREAM / workflow -->
+    <section class="card stream">
+      <div class="card-h"><h2>Run stream</h2><span class="r" id="count"></span></div>
+      <div class="scroll" id="stream"></div>
+    </section>
+
+    <!-- METRICS bento -->
+    <aside class="metrics">
+      <dl class="tiles">
+        <div class="tile"><dt>Elapsed</dt><dd>12:04</dd>
+          <svg class="spark" width="52" height="20" viewBox="0 0 52 20"><polyline points="0,16 10,14 18,15 26,9 34,11 42,5 52,6" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="1.5"/></svg></div>
+        <div class="tile"><dt>Memory <span class="ic" data-tip="How full the model’s context window is. Near full, older turns are compacted automatically.">i</span></dt><dd>58<span style="font-size:13px;color:var(--dim)">%</span></dd>
+          <svg class="ring" width="34" height="34" viewBox="0 0 34 34"><circle cx="17" cy="17" r="14" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="3"/><circle cx="17" cy="17" r="14" fill="none" stroke="#dfe4ff" stroke-width="3" stroke-linecap="round" stroke-dasharray="88" stroke-dashoffset="37" transform="rotate(-90 17 17)"/></svg></div>
+        <div class="tile"><dt>Turns</dt><dd>34</dd>
+          <svg class="spark" width="52" height="20" viewBox="0 0 52 20"><polyline points="0,18 12,15 22,16 30,10 40,8 52,3" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="1.5"/></svg></div>
+        <div class="tile"><dt>Tools</dt><dd>19</dd>
+          <svg class="spark" width="52" height="20" viewBox="0 0 52 20"><g fill="rgba(255,255,255,.28)"><rect x="2" y="12" width="4" height="8"/><rect x="10" y="8" width="4" height="12"/><rect x="18" y="14" width="4" height="6"/><rect x="26" y="6" width="4" height="14"/><rect x="34" y="10" width="4" height="10"/><rect x="42" y="4" width="4" height="16"/></g></svg></div>
+      </dl>
+      <div class="card panelcard">
+        <div class="card-h"><h2>Findings so far</h2><span class="r">3 confirmed</span></div>
+        <div class="findings">
+          <div class="find"><span class="sev hi">HIGH</span><div class="ft"><b>SQL injection — product search</b><small>boolean-blind, confirmed by sqlmap</small></div><span class="wstg">INPV-05</span></div>
+          <div class="find"><span class="sev">MED</span><div class="ft"><b>Version disclosure</b><small>X-Powered-By: Express leaked</small></div><span class="wstg">CONF-08</span></div>
+          <div class="find"><span class="sev">MED</span><div class="ft"><b>Verbose error messages</b><small>stack trace on malformed input</small></div><span class="wstg">ERRH-01</span></div>
+          <div class="find"><span class="sev">LOW</span><div class="ft"><b>Missing security headers</b><small>no CSP, no HSTS</small></div><span class="wstg">CONF-12</span></div>
+        </div>
+      </div>
+      <div class="card panelcard">
+        <div class="card-h"><h2>Evidence saved <span class="ic" data-tip="Files the model wrote to /work as proof — scans, scripts, screenshots.">i</span></h2><span class="r">/work</span></div>
+        <div class="findings">
+          <div class="find"><span class="sev">txt</span><div class="ft"><b>recon/nmap.txt</b><small>service scan output</small></div><span class="wstg">2.1 KB</span></div>
+          <div class="find"><span class="sev">json</span><div class="ft"><b>recon/routes.json</b><small>enumerated API routes</small></div><span class="wstg">4.8 KB</span></div>
+          <div class="find"><span class="sev">sh</span><div class="ft"><b>pocs/sqli_boolean.sh</b><small>reproducible proof-of-concept</small></div><span class="wstg">1.3 KB</span></div>
+          <div class="find"><span class="sev">md</span><div class="ft"><b>notes/plan.md</b><small>the model’s working notes</small></div><span class="wstg">0.9 KB</span></div>
+          <div class="find"><span class="sev">png</span><div class="ft"><b>evidence/sql_error.png</b><small>captured error response</small></div><span class="wstg">88 KB</span></div>
+        </div>
+      </div>
+    </aside>
+
+  </div>
+</main>
+
+<script type="module">
+const G={trigger:"●",setup:"⚙",task:"▣",think:"◇",tool:"▸",check:"✓",trim:"⊟",finish:"◉"};
+const KIND={trigger:"start",setup:"setup",task:"step",think:"turn",tool:"tool",check:"check",trim:"compact",finish:"result"};
+const EX={
+  task:"The model starts on this step. Expanded, it shows exactly what it was told.",
+  think:"The model read what was new, reasoned, and chose what to do next.",
+  tool:"The model ran a tool. Expanded, it shows the exact request and the response.",
+  check:"The app checked the result with code — it does not take the model’s word.",
+  trim:"The conversation grew long, so older parts were compacted. The task carried on.",
+  trigger:"Where you started the job.", setup:"Loaded tools and checked the model.", finish:"The end of the job.",
+};
+const RUN=[
+ {ph:"Start", k:"00", tag:'<span class="done">ready</span>', rows:[
+   {t:"trigger",st:"done",ti:"Job started",sub:"full assessment of localhost:3000",dur:"",io:["target: http://localhost:3000 · pentest agent",""]},
+   {t:"setup",st:"done",ti:"Loaded tools, checked the model",sub:"19 tools available · Qwen3.8 reachable",dur:"4s",io:["load catalog, verify the model responds","model ready · tools: shell, python, web, nmap, sqlmap, …"]},
+ ]},
+ {ph:"Step 1 — Reconnaissance", k:"01", tag:'<span class="done">WSTG-INFO · done</span>', rows:[
+   {t:"task",st:"done",ti:"Map the attack surface",sub:"fingerprint the app, find every entry point",dur:"",io:["localhost:3000 — find every input and endpoint",""]},
+   {t:"think",st:"done",ti:"Plan the recon",sub:"scan ports, then fingerprint the web app",dur:"6s",io:["New: the task and target.","Decided to use: nmap on 127.0.0.1"]},
+   {t:"tool",st:"done",ti:"nmap",sub:"3000/tcp open · node.js express",dur:"28s",io:["nmap -sV -p- 127.0.0.1","3000/tcp open  http  Node.js Express framework"]},
+   {t:"tool",st:"done",ti:"whatweb",sub:"Angular SPA · X-Powered-By leaked",dur:"3s",io:["whatweb http://localhost:3000","Express, Angular, HTTPServer, X-Powered-By[Express]"]},
+   {t:"tool",st:"done",ti:"curl — headers",sub:"no CSP, no HSTS, verbose errors",dur:"1s",io:["curl -sI http://localhost:3000","200 OK · X-Powered-By: Express · (no CSP / HSTS)"]},
+   {t:"think",st:"done",ti:"Enumerate the API",sub:"an SPA means a REST backend — brute the routes",dur:"7s",io:["New: it's an Angular SPA on Express.","Decided: ffuf the common API paths."]},
+   {t:"tool",st:"done",ti:"ffuf — routes",sub:"found /api, /rest, /ftp, /metrics",dur:"41s",io:["ffuf -u http://localhost:3000/FUZZ -w common.txt","/rest (200) /api (200) /ftp (200) /metrics (200)"]},
+   {t:"think",st:"done",ti:"Prioritise injection",sub:"REST params everywhere → go after input validation",dur:"6s",io:["New: the route map.","Decided: move to injection testing."]},
+   {t:"check",st:"done",ti:"Coverage checked",sub:"recon evidence present — WSTG-INFO satisfied",dur:"1s",io:["the recon artefacts in /work","verdict: PASS"]},
+ ]},
+ {ph:"Step 2 — Injection", k:"02", tag:'WSTG-INPV · working', rows:[
+   {t:"task",st:"done",ti:"Test for injection",sub:"SQLi, NoSQL, command, SSRF on every input",dur:"",io:["test each input for injection with proof",""]},
+   {t:"think",st:"done",ti:"Pick a candidate",sub:"the product search reflects the query into an error",dur:"8s",io:["New: the endpoint map.","Decided: sqlmap on /rest/products/search?q"]},
+   {t:"tool",st:"done",ti:"curl — manual probe",sub:"a single quote throws a SQL syntax error",dur:"1s",io:["curl \".../rest/products/search?q='\"","SQLITE_ERROR: unrecognized token near \"'\""]},
+   {t:"tool",st:"bad",ti:"sqlmap",sub:"timed out on first run — retrying narrower",dur:"2m",io:["sqlmap -u \"...?q=1\" --level=3","[CRITICAL] connection timed out"]},
+   {t:"trim",st:"done",ti:"Compacted memory",sub:"older turns summarised at 65% — task continued",dur:"2s",io:["conversation at 65% of the window","older turns replaced by a summary"]},
+   {t:"think",st:"done",ti:"Narrow the technique",sub:"the error is boolean-observable → try blind only",dur:"9s",io:["New: the timeout + the SQLite error.","Decided: sqlmap --technique=B, batch mode."]},
+   {t:"tool",st:"run",ti:"sqlmap",sub:"--technique=B · parameter ‘q’ looks injectable",dur:"1m14s",io:["sqlmap -u \"...?q=1\" --technique=B --batch","the parameter 'q' appears to be injectable"]},
+ ]},
+];
+const stream=document.getElementById("stream");
+let total=0;
+RUN.forEach(p=>{
+  const h=document.createElement("div");h.className="ph";
+  h.innerHTML=`<span class="k">${p.k}</span><h3>${p.ph}</h3><span class="tag">${p.tag}</span>`;
+  stream.appendChild(h);
+  p.rows.forEach(r=>{
+    total++;
+    const e=document.createElement("div");
+    const live=r.st==="run";
+    e.className="evt"+(live?" live open":"");
+    const body=live
+      ? `<div class="lbl">Live output</div><pre>[12:03:58] testing 'AND boolean-based blind — WHERE or HAVING'
+[12:04:02] the parameter 'q' appears to be injectable
+[12:04:11] retrieving the length of the current database<span class="cur"></span></pre>`
+      : `<div class="lbl">Went in</div><pre>${r.io[0]}</pre>${r.io[1]?`<div class="lbl">Came out</div><pre>${r.io[1]}</pre>`:""}`;
+    e.innerHTML=`
+      <span class="g">${G[r.t]}</span>
+      <span class="tt"><b>${r.ti}<span class="kind tip" data-tip="${EX[r.t].replace(/"/g,'&quot;')}">${KIND[r.t]}</span></b><small>${r.sub}</small></span>
+      <span class="right"><span>${r.dur||""}</span><span class="dot ${r.st}"></span></span>
+      <div class="expand"><div class="io">${body}</div></div>`;
+    e.addEventListener("click",()=>{
+      const was=e.classList.contains("open");
+      stream.querySelectorAll(".evt.open").forEach(x=>x.classList.remove("open"));
+      if(!was)e.classList.add("open");
+    });
+    stream.appendChild(e);
+  });
+});
+const tail=document.createElement("div");
+tail.className="evt tail";
+tail.innerHTML=`<span class="g">⋯</span><span class="tt"><b>Working on the next move…</b><small>new steps appear here live as the job runs</small></span><span class="right"><span class="dot run"></span></span>`;
+stream.appendChild(tail);
+document.getElementById("count").textContent=total+" events";
+</script>
+</body>
+</html>

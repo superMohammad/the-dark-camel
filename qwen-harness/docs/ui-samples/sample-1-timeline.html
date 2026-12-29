@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sample 1 · Run Timeline</title>
+<style>
+/* ============ Sample 1 — "Run Timeline"  (light monochrome) ============ */
+:root{
+  --paper:#ffffff; --canvas:#f6f6f7; --raise:#fbfbfc;
+  --ink:#0b0b0c; --soft:#565659; --dim:#8c8c90;
+  --line:#e7e7ea; --line2:#d6d6da; --fill:#0b0b0c; --chip:#f1f1f3;
+  --sans:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"JetBrains Mono","SF Mono",Menlo,monospace;
+  --r:8px;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--canvas);color:var(--ink);font:14px/1.55 var(--sans);display:flex;overflow:hidden}
+h1,h2,h3,p,ul,ol,dl,dd{margin:0;padding:0}
+ul,ol{list-style:none}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:1px solid transparent;border-radius:var(--r);padding:8px 13px}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.btn-solid{background:var(--fill);color:var(--paper);font-weight:600}
+.btn-solid:hover{background:#28282b}
+.btn-line{border-color:var(--line2);color:var(--soft)}
+.btn-line:hover{border-color:var(--ink);color:var(--ink)}
+.mono{font-family:var(--mono)}
+
+/* ---- hover hint: dotted term + tooltip ---- */
+.tip{position:relative;border-bottom:1px dotted var(--dim);cursor:help}
+.tip[data-tip]:hover::after,.ic[data-tip]:hover::after{
+  content:attr(data-tip);position:absolute;left:0;top:calc(100% + 7px);z-index:50;
+  width:max-content;max-width:260px;background:var(--ink);color:var(--paper);
+  font:12px/1.45 var(--sans);font-weight:400;padding:8px 10px;border-radius:6px;
+  box-shadow:0 8px 24px rgba(0,0,0,.18);white-space:normal;pointer-events:none;text-transform:none;letter-spacing:normal}
+.ic[data-tip]{position:relative}
+.ic[data-tip]:hover::after{left:50%;transform:translateX(-50%)}
+
+/* ===================== sidebar ===================== */
+.rail{width:256px;flex:none;background:var(--paper);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:16px 12px;gap:8px}
+.brand{display:flex;align-items:center;gap:9px;font-weight:650;font-size:15px;padding:4px 6px 10px}
+.brand .mark{width:20px;height:20px;border:1.6px solid var(--ink);border-radius:5px;display:grid;place-items:center;font-size:11px}
+.rail h2{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:600;padding:12px 6px 4px}
+.jobs{flex:1;overflow:auto;margin:0 -4px;display:flex;flex-direction:column;gap:1px}
+.job{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;padding:9px 10px;border-radius:var(--r)}
+.job:hover{background:var(--canvas)}
+.job[aria-current=true]{background:var(--chip)}
+.job .st{margin-top:3px;flex:none}
+.job b{font-weight:550;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.job span{font-size:12px;color:var(--dim)}
+.health{border-top:1px solid var(--line);padding:10px 6px 2px;font-size:12px;color:var(--dim);display:flex;gap:8px;align-items:center}
+
+/* status glyphs (monochrome, hue-free) */
+.st{width:13px;height:13px;display:inline-block;position:relative}
+.st::before{content:"";position:absolute;inset:0;border-radius:50%}
+.st.done::before{background:var(--ink)}
+.st.run::before{border:2px solid var(--ink)}
+.st.run::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--ink);animation:beat 1.4s ease-in-out infinite}
+.st.wait::before{border:1.6px dashed var(--line2)}
+.st.bad::before{border:2px solid var(--ink)}
+.st.bad::after{content:"×";position:absolute;inset:-1px 0 0;text-align:center;font-weight:700;font-size:12px;line-height:13px}
+@keyframes beat{50%{opacity:.25}}
+
+/* ===================== main ===================== */
+main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{display:flex;align-items:center;gap:18px;padding:14px 22px;background:var(--paper);border-bottom:1px solid var(--line)}
+.top .title{flex:1;min-width:0}
+.top h1{font-size:15px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top .now{font-size:13px;color:var(--soft);display:flex;align-items:center;gap:7px;margin-top:2px}
+.figs{display:flex;gap:22px}
+.figs dt{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--dim);display:flex;align-items:center;gap:4px}
+.figs dd{font:550 16px/1.2 var(--mono);margin-top:2px}
+.figs .ic{width:13px;height:13px;border:1px solid var(--line2);border-radius:50%;display:inline-grid;place-items:center;font-size:9px;color:var(--dim);cursor:help}
+.bar{height:4px;width:64px;background:var(--chip);border-radius:3px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--ink)}
+
+.body{flex:1;display:flex;min-height:0}
+
+/* ---------- the TIMELINE (hero) ---------- */
+.flow{flex:1;min-width:0;overflow:auto;padding:22px 26px 60px}
+.flow-head{display:flex;justify-content:space-between;align-items:baseline;max-width:720px;margin:0 auto 10px}
+.flow-head h2{font-size:13px;letter-spacing:.05em;text-transform:uppercase;color:var(--dim);font-weight:600}
+.flow-head .leg{display:flex;gap:14px;font-size:12px;color:var(--soft)}
+.flow-head .leg span{display:flex;align-items:center;gap:5px}
+.tl{max-width:720px;margin:0 auto;position:relative}
+
+.phase{margin:0 0 6px}
+.phase-h{display:flex;align-items:center;gap:10px;padding:14px 0 8px;position:sticky;top:0;background:linear-gradient(var(--canvas) 70%,transparent);z-index:2}
+.phase-h .n{font:600 11px/1 var(--mono);color:var(--dim);border:1px solid var(--line2);border-radius:5px;padding:4px 6px}
+.phase-h h3{font-size:14px;font-weight:600}
+.phase-h .tag{margin-left:auto;font-size:12px;color:var(--dim)}
+
+.row{position:relative;display:grid;grid-template-columns:30px 1fr auto;gap:12px;padding:9px 12px 9px 0;border-radius:var(--r);cursor:pointer;align-items:start}
+.row:hover{background:var(--paper)}
+.row[aria-current=true]{background:var(--paper);box-shadow:inset 2px 0 0 var(--ink)}
+/* spine */
+.row::before{content:"";position:absolute;left:14px;top:-6px;bottom:-6px;width:1px;background:var(--line2)}
+.phase .row:first-of-type::before{top:14px}
+.phase .row:last-of-type::before{bottom:auto;height:20px}
+.glyph{grid-row:1/3;width:28px;height:28px;background:var(--paper);border:1px solid var(--line2);border-radius:7px;display:grid;place-items:center;font-size:13px;position:relative;z-index:1}
+.row[aria-current=true] .glyph{border-color:var(--ink)}
+.row.run .glyph{box-shadow:0 0 0 0 rgba(0,0,0,.2);animation:ring 1.6s ease-out infinite}
+@keyframes ring{0%{box-shadow:0 0 0 0 rgba(0,0,0,.22)}100%{box-shadow:0 0 0 10px rgba(0,0,0,0)}}
+.rtitle{font-weight:550;display:flex;align-items:center;gap:8px}
+.rtitle .k{font:11px/1 var(--mono);color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:2px 5px}
+.rsub{color:var(--soft);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46ch}
+.rmeta{grid-row:1/3;text-align:right;font:12px/1.4 var(--mono);color:var(--dim);white-space:nowrap}
+.row.bad .rtitle::after{content:"problem";font:600 11px/1 var(--sans);color:var(--ink);border:1px solid var(--ink);border-radius:4px;padding:3px 5px}
+
+/* ---------- detail panel ---------- */
+.panel{width:min(400px,36vw);flex:none;background:var(--paper);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.ptabs{display:flex;gap:2px;padding:8px 12px 0;border-bottom:1px solid var(--line)}
+.ptabs button{border-radius:0;border-bottom:2px solid transparent;color:var(--dim);padding:9px 11px;font-weight:550}
+.ptabs button[aria-selected=true]{color:var(--ink);border-color:var(--ink)}
+.pbody{flex:1;overflow:auto;padding:18px 20px}
+.pbody h3{font-size:17px;font-weight:650}
+.pbody .meta{font-size:12px;color:var(--dim);margin-top:3px}
+.pbody .explain{color:var(--soft);margin:12px 0 2px}
+.pbody .lbl{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--dim);font-weight:600;margin:20px 0 6px}
+.pbody pre{margin:0;font:12.5px/1.6 var(--mono);white-space:pre-wrap;background:var(--canvas);border:1px solid var(--line);border-radius:7px;padding:12px;overflow:auto}
+.kvs{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px}
+.kvs dt{color:var(--dim)}
+.kvs dd{font-family:var(--mono)}
+@media(max-width:1000px){.panel{display:none}.figs{gap:14px}}
+</style>
+</head>
+<body>
+
+<aside class="rail">
+  <div class="brand"><span class="mark">◣</span> Qwen&nbsp;Workspace</div>
+  <button class="btn-solid" style="width:100%">+ New job</button>
+  <h2>Your jobs</h2>
+  <div class="jobs">
+    <button class="job" aria-current="true"><span class="st run"></span><span><b>Juice Shop — full assessment</b><span>Working · just now</span></span></button>
+    <button class="job"><span class="st done"></span><span><b>DVWA login bypass</b><span>Finished · 2h ago</span></span></button>
+    <button class="job"><span class="st bad"></span><span><b>API fuzzing run</b><span>Needs your help · yesterday</span></span></button>
+    <button class="job"><span class="st done"></span><span><b>Recon: staging host</b><span>Finished · 2d ago</span></span></button>
+  </div>
+  <div class="health"><span class="st done" style="width:9px;height:9px"></span> Model ready · GPU 94%</div>
+</aside>
+
+<main>
+  <header class="top">
+    <div class="title">
+      <h1>Juice Shop — full assessment</h1>
+      <p class="now"><span class="st run" style="width:11px;height:11px"></span> Working — using a tool: <span class="mono">sqlmap</span> on <span class="mono">/rest/products/search</span></p>
+    </div>
+    <dl class="figs">
+      <div><dt>Elapsed</dt><dd>12:04</dd></div>
+      <div><dt>Turns <span class="ic" data-tip="One “turn” = the model reads what’s new, thinks, and takes one action.">i</span></dt><dd>34</dd></div>
+      <div><dt>Tools used <span class="ic" data-tip="Each time the model ran a tool: a scan, a request, a script.">i</span></dt><dd>19</dd></div>
+      <div><dt>Memory <span class="ic" data-tip="How full the model’s context window is. Near full, older turns are compacted automatically.">i</span></dt><dd>58%<span class="bar"><i style="width:58%"></i></span></dd></div>
+    </dl>
+    <button class="btn-line">Stop</button>
+  </header>
+
+  <div class="body">
+    <section class="flow">
+      <div class="flow-head">
+        <h2>What the job is doing</h2>
+        <div class="leg">
+          <span><span class="st done" style="width:10px;height:10px"></span> done</span>
+          <span><span class="st run" style="width:10px;height:10px"></span> working</span>
+          <span><span class="st bad" style="width:10px;height:10px"></span> problem</span>
+        </div>
+      </div>
+      <div class="tl" id="tl"></div>
+    </section>
+
+    <aside class="panel">
+      <div class="ptabs">
+        <button aria-selected="true">Details</button>
+        <button aria-selected="false">Result</button>
+      </div>
+      <div class="pbody" id="detail"></div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+// glyphs per node type (monochrome symbols, not colour)
+const G = { trigger:"●", setup:"⚙", task:"▣", think:"◇", tool:"▸", check:"✓", trim:"⊟", finish:"◉" };
+const EXPLAIN = {
+  trigger:"Where you started the job. Everything after this follows from it.",
+  setup:"Getting ready: loading tools and checking the model is available.",
+  task:"The model starts on this step. The panel shows exactly what it was told.",
+  think:"The model read what was new, reasoned about it, and chose what to do next.",
+  tool:"The model ran a tool. The panel shows what it asked for and what came back.",
+  check:"The app checked the result with code — it does not take the model’s word.",
+  trim:"The conversation grew long, so older parts were compacted to make room. The task carried on.",
+  finish:"The end of the job.",
+};
+const KIND = { trigger:"start", setup:"setup", task:"step", think:"turn", tool:"tool", check:"check", trim:"compact", finish:"result" };
+
+// sample pentest run, grouped into phases (steps)
+const RUN = [
+  { phase:"Start", tag:"", rows:[
+    { t:"trigger", st:"done", title:"Your request", sub:"Test http://localhost:3000 for all vulnerabilities", time:"0:00" },
+    { t:"setup", st:"done", title:"Getting ready", sub:"Loaded 24 tools · model orcarouter/Qwen3.8 ready", time:"0:04", dur:"4s" },
+  ]},
+  { phase:"Step 1 — Reconnaissance", tag:"WSTG-INFO · done", rows:[
+    { t:"task", st:"done", title:"Map the attack surface", sub:"Fingerprint the app and find entry points", time:"0:06" },
+    { t:"think", st:"done", title:"Plan the recon", sub:"Start with a port + service scan, then fingerprint the web app", time:"0:10", dur:"6s" },
+    { t:"tool", st:"done", title:"nmap", sub:"-sV -p- 127.0.0.1 → 3000/tcp open  node.js express", time:"0:38", dur:"28s" },
+    { t:"tool", st:"done", title:"whatweb", sub:"Express, Angular SPA, X-Powered-By leaked", time:"0:41", dur:"3s" },
+    { t:"think", st:"done", title:"Decide next area", sub:"SPA + REST API → prioritise injection and broken auth", time:"0:47", dur:"6s" },
+    { t:"check", st:"done", title:"Coverage checked", sub:"Recon evidence present — WSTG-INFO satisfied", time:"0:48", dur:"1s" },
+  ]},
+  { phase:"Step 2 — Injection", tag:"WSTG-INPV · working", rows:[
+    { t:"task", st:"done", title:"Test for injection", sub:"SQLi, NoSQL, command, SSRF on every input", time:"0:50" },
+    { t:"think", st:"done", title:"Pick a candidate", sub:"The product search endpoint reflects the query into an error", time:"0:58", dur:"8s" },
+    { t:"tool", st:"bad", title:"sqlmap", sub:"Timed out on first run — retrying with a narrower technique", time:"3:40", dur:"2m" },
+    { t:"trim", st:"done", title:"Compacted memory", sub:"Older turns summarised at 65% — task continued", time:"3:42", dur:"2s" },
+    { t:"tool", st:"run", title:"sqlmap", sub:"--technique=B on /rest/products/search …", time:"now" },
+  ]},
+];
+
+const tl = document.getElementById("tl");
+let selected = "s2-sqlmap-run";
+RUN.forEach((p, pi) => {
+  const phase = document.createElement("div");
+  phase.className = "phase";
+  phase.innerHTML = `<div class="phase-h"><span class="n">${pi?String(pi).padStart(2,"0"):"★"}</span><h3>${p.phase}</h3><span class="tag">${p.tag||""}</span></div>`;
+  p.rows.forEach((r, ri) => {
+    const id = `p${pi}-${ri}`;
+    const row = document.createElement("button");
+    row.className = `row ${r.st}`;
+    row.dataset.id = id;
+    row.setAttribute("aria-current", String(id === "p3-4" && false));
+    row.innerHTML = `
+      <span class="glyph" aria-hidden="true">${G[r.t]}</span>
+      <span class="rtitle">${r.title}<span class="k tip" data-tip="${EXPLAIN[r.t].replace(/"/g,"&quot;")}">${KIND[r.t]}</span></span>
+      <span class="rsub">${r.sub}</span>
+      <span class="rmeta">${r.time}${r.dur?`<br>${r.dur}`:""}</span>`;
+    row.addEventListener("click", () => showDetail(r, id, row));
+    phase.appendChild(row);
+    if (r.st === "run") { setTimeout(()=>{ row.setAttribute("aria-current","true"); showDetail(r,id,row); },0); }
+  });
+  tl.appendChild(phase);
+});
+
+function showDetail(r, id, row){
+  document.querySelectorAll(".row[aria-current=true]").forEach(x=>x.setAttribute("aria-current","false"));
+  row.setAttribute("aria-current","true");
+  const d = document.getElementById("detail");
+  const statusWord = {done:"Finished",run:"Happening now",bad:"Ran into a problem",wait:"Waiting"}[r.st];
+  d.innerHTML = `
+    <h3>${r.title}</h3>
+    <p class="meta">${KIND[r.t]} · ${statusWord} · ${r.time}${r.dur?` · took ${r.dur}`:""}</p>
+    <p class="explain">${EXPLAIN[r.t]}</p>
+    <div class="lbl">What went in</div>
+    <pre>${sampleIn(r)}</pre>
+    <div class="lbl">What came out</div>
+    <pre>${sampleOut(r)}</pre>`;
+}
+function sampleIn(r){
+  if(r.t==="tool") return r.title==="sqlmap"
+    ? "sqlmap -u \"http://localhost:3000/rest/products/search?q=1\" \\\n       --technique=B --batch --level=3" : "nmap -sV -p- 127.0.0.1";
+  if(r.t==="think") return "New: whatweb output, nmap services, prior findings.";
+  if(r.t==="trigger") return "Test http://localhost:3000 for all vulnerabilities.\nProve each with a reproducible PoC.";
+  return r.sub;
+}
+function sampleOut(r){
+  if(r.st==="run") return "Waiting for the first words…";
+  if(r.t==="tool"&&r.st==="bad") return "[23:40:11] [CRITICAL] connection timed out\nRetrying with a single boolean-based technique.";
+  if(r.t==="check") return "verdict: PASS\nreason: recon artefacts saved to /work; services enumerated.";
+  if(r.t==="think") return "Decided to use: sqlmap on the reflected search parameter.";
+  return r.sub;
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Qwen Workspace — UI redesign samples</title>
+<style>
+:root{--paper:#fff;--canvas:#f4f4f5;--ink:#0b0b0c;--soft:#565659;--dim:#8c8c90;--line:#e6e6e9;--line2:#d3d3d7;
+  --sans:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"JetBrains Mono",Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--canvas);color:var(--ink);font:15px/1.6 var(--sans);padding:48px 24px 80px}
+.wrap{max-width:960px;margin:0 auto}
+h1{font-size:30px;font-weight:700;letter-spacing:-.02em;margin:0 0 6px}
+.lede{color:var(--soft);max-width:68ch;margin:0 0 10px}
+.req{display:flex;flex-wrap:wrap;gap:7px;margin:16px 0 34px}
+.req span{font-size:12.5px;border:1px solid var(--line2);border-radius:40px;padding:5px 11px;background:var(--paper);color:var(--soft)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.card{background:var(--paper);border:1px solid var(--line2);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;text-decoration:none;color:inherit}
+.card:hover{border-color:var(--ink)}
+.thumb{height:132px;border-bottom:1px solid var(--line);position:relative;overflow:hidden}
+.card h2{font-size:17px;margin:14px 16px 2px}
+.tagrow{margin:0 16px;font:11px/1 var(--mono);color:var(--dim)}
+.card p{margin:10px 16px 16px;color:var(--soft);font-size:13.5px}
+.n{font:600 12px/1 var(--mono);color:var(--dim);position:absolute;top:10px;left:12px;z-index:2}
+h3{font-size:13px;letter-spacing:.05em;text-transform:uppercase;color:var(--dim);margin:40px 0 10px}
+.note{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:16px 18px;color:var(--soft);font-size:14px}
+.note b{color:var(--ink)}
+a.src{color:var(--soft)}
+ul{margin:8px 0 0;padding-left:20px;color:var(--soft);font-size:13.5px}
+
+/* mini thumbnails (pure CSS sketches, monochrome) */
+.t1{background:#fff}
+.t1 .spine{position:absolute;left:26px;top:14px;bottom:14px;width:1px;background:var(--line2)}
+.t1 .dot{position:absolute;left:22px;width:9px;height:9px;border-radius:50%;background:var(--ink)}
+.t1 .bar{position:absolute;left:44px;height:7px;border-radius:3px;background:var(--line)}
+.t2{background:#0b0b0d}
+.t2 .col{position:absolute;top:26px;width:46px;height:80px;border:1px solid #333;border-radius:7px;background:#17171a}
+.t2 .ar{position:absolute;top:62px;height:1.5px;background:#f3f3f5}
+.t3{background:#fff;background-image:radial-gradient(#e0e0e3 1px,transparent 1px);background-size:14px 14px}
+.t3 .box{position:absolute;width:40px;height:22px;border:1px solid var(--ink);border-radius:5px;background:#fff}
+.t3 .w{position:absolute;height:1px;background:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Qwen Workspace — UI redesign samples</h1>
+  <p class="lede">Three directions for a clearer, more professional interface. Each is a working, self-contained
+  prototype of the live-monitoring view, built around your real run vocabulary (start · setup · step · turn · tool ·
+  check · compact · result) with a realistic Juice Shop assessment as sample data.</p>
+
+  <div class="req">
+    <span>◼ Black &amp; white only</span>
+    <span>◼ Plain wording</span>
+    <span>◼ Hover hints on jargon</span>
+    <span>◼ Easy to scan</span>
+    <span>◼ Platform feel</span>
+    <span>◼ New workflow style (no Obsidian graph)</span>
+  </div>
+
+  <div class="grid">
+    <a class="card" href="sample-1-timeline.html">
+      <div class="thumb t1">
+        <span class="n">01</span>
+        <div class="spine"></div>
+        <div class="dot" style="top:30px"></div><div class="bar" style="top:31px;width:70px"></div>
+        <div class="dot" style="top:52px"></div><div class="bar" style="top:53px;width:54px"></div>
+        <div class="dot" style="top:74px;background:#fff;border:2px solid #0b0b0c"></div><div class="bar" style="top:75px;width:62px"></div>
+        <div class="dot" style="top:96px"></div><div class="bar" style="top:97px;width:44px"></div>
+      </div>
+      <h2>Run Timeline</h2>
+      <div class="tagrow">light · vertical spine</div>
+      <p>A top-to-bottom timeline grouped by step, each turn a row on a spine. Reads like a clean activity log — the easiest to follow at a glance.</p>
+    </a>
+
+    <a class="card" href="sample-2-pipeline.html">
+      <div class="thumb t2">
+        <span class="n" style="color:#73737a">02</span>
+        <div class="col" style="left:16px"></div><div class="ar" style="left:62px;width:18px"></div>
+        <div class="col" style="left:96px"></div><div class="ar" style="left:142px;width:18px"></div>
+        <div class="col" style="left:176px;border-color:#555"></div>
+      </div>
+      <h2>Stage Pipeline</h2>
+      <div class="tagrow">dark · left → right</div>
+      <p>A horizontal pipeline of stages (CI-style). Each step is a card holding its turns and tools, joined by flow arrows. Great for seeing shape and progress.</p>
+    </a>
+
+    <a class="card" href="sample-3-map.html">
+      <div class="thumb t3">
+        <span class="n">03</span>
+        <div class="box" style="left:14px;top:40px"></div>
+        <div class="w" style="left:54px;top:51px;width:16px"></div>
+        <div class="box" style="left:70px;top:22px"></div>
+        <div class="box" style="left:70px;top:62px"></div>
+        <div class="w" style="left:110px;top:33px;width:16px"></div>
+        <div class="w" style="left:110px;top:73px;width:16px"></div>
+        <div class="box" style="left:126px;top:40px"></div>
+      </div>
+      <h2>Layered Map</h2>
+      <div class="tagrow">light · tidy DAG</div>
+      <p>The map concept kept, but orderly: fixed left-to-right layers with clean right-angle connectors instead of the floating force-directed graph.</p>
+    </a>
+  </div>
+
+  <h3>All three include</h3>
+  <div class="note">
+    <ul>
+      <li><b>Plain wording</b> — "turn", "tool", "check", "compact memory" instead of internal names, with a dotted underline or ⓘ you can hover for a one-line explanation.</li>
+      <li><b>Status without colour</b> — done (filled), working (pulsing ring), problem (×), waiting (dashed) — legible in pure black &amp; white.</li>
+      <li><b>Same chrome</b> — jobs sidebar, a header with Elapsed / Turns / Tools / Memory (each hoverable), a detail panel showing what went in and what came out of the selected item.</li>
+    </ul>
+  </div>
+
+  <h3>How to decide</h3>
+  <div class="note">
+    Palette and workflow style are independent — you can mix them. For example: <b>"Timeline layout, but dark like Sample 2."</b>
+    Tell me which workflow style you prefer (1, 2 or 3) and which palette (light or dark), plus anything to change. On approval I'll finish the chosen one and wire it into the real harness (<code>qwen_harness/web/static</code>).
+  </div>
+
+  <h3>Design inspiration drawn from</h3>
+  <div class="note" style="font-size:13px">
+    Monochrome, hue-free status and Swiss-grid hierarchy:
+    <a class="src" href="https://kombai.com/examples/design-systems/monochrome-grid-kombai">Kombai monochrome grid</a>,
+    <a class="src" href="https://contra.com/p/AlmgBqoc-monochrome-saa-s-dashboard">Supreet S monochrome SaaS dashboard</a>.
+    Workflow-run views:
+    <a class="src" href="https://airflow.apache.org/docs/apache-airflow/3.0.5/ui.html">Apache Airflow (graph / grid / gantt)</a>,
+    <a class="src" href="https://21st.dev/@sarmaasis/components/agent-run-timeline.md">agent run timeline components</a>.
+    Principle adopted: a run view must reflect <b>real</b> state, never a looping fake progress bar.
+  </div>
+</div>
+</body>
+</html>

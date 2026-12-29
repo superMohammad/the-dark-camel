@@ -43,6 +43,16 @@ class FakeOllama:
 
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/show":
+                    if body["model"] != MODEL:
+                        self._send(404, b'{"error":"model not found"}')
+                        return
+                    self._send(200, json.dumps({
+                        "details": {"family": "demo", "parameter_size": "7B", "quantization_level": "Q4"},
+                        "model_info": {"general.architecture": "demo", "demo.context_length": 65536},
+                        "capabilities": ["completion"], "parameters": "temperature 0.5",
+                    }).encode())
+                    return
                 fake.requests.append(body)
                 for message in body["messages"]:
                     for item in message.get("tool_calls", []):

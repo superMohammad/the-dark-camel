@@ -1,22 +1,19 @@
 import { $, el, link, markdown } from "./dom.js";
 import { GraphView } from "./graph.js";
+import { t, getLang, setLang, onLang, initLang, applyStatic } from "./i18n.js";
 
 const css = getComputedStyle(document.documentElement);
 const color = (name) => css.getPropertyValue(`--${name}`).trim();
 const TYPES = {
-  trigger: { color: "ink", explain: "This is where you started the job. Everything after this follows from it." },
-  setup: { color: "dim", explain: "Getting ready: loading tools and making sure the model is available." },
-  task: { color: "cyan", legend: "Task", explain: "The model starts on this task. Below is exactly what it was told." },
-  think: { color: "violet", legend: "Thinking", explain: "The model read what was new, reasoned about it and chose what to do next." },
-  tool: { color: "pink", legend: "Using a tool", explain: "The model used a tool. Below is what it asked for and what came back." },
-  check: { color: "emerald", legend: "Checking", explain: "The app checked the result with code, without trusting the model’s word." },
-  trim: { color: "amber", legend: "Compacting memory", explain: "The conversation grew long, so older parts were compacted to make room. The task carried on without a break." },
-  finish: { color: "cyan", explain: "The end of the job." },
+  trigger: { color: "ink" }, setup: { color: "dim" }, task: { color: "cyan" }, think: { color: "violet" },
+  tool: { color: "pink" }, check: { color: "emerald" }, trim: { color: "amber" }, finish: { color: "cyan" },
 };
+const GLYPH = { trigger: "◆", setup: "▦", task: "▣", think: "◇", tool: "▸", check: "✓", trim: "⊟", finish: "◉" };
+const LEGEND_TYPES = ["task", "think", "tool", "check", "trim"];
 const NUMBERS = ["context_window", "max_output_tokens", "temperature", "max_attempts", "compact_at_percent", "max_thinking_tokens", "max_minutes", "max_turns", "max_tool_calls_per_turn"];
 const SWITCHES = ["whole_model_on_gpu", "thinking"];
 const RESUMABLE = ["failed", "blocked", "stopped", "interrupted"];
-const STATUS = { queued: "Waiting", running: "Working", done: "Finished", failed: "Did not succeed", blocked: "Needs your help", stopped: "Stopped", interrupted: "Interrupted" };
+const statusText = (status) => t(`status.${status}`);
 const ACTIVE = new Set(["queued", "running"]);
 const KNOWN_RESULT = new Set(["answer", "files", "sources", "confidence", "open_questions", "risks"]);
 
@@ -33,6 +30,8 @@ const graph = new GraphView($("graph"), {
     $("zoom-level").value = `${Math.round(zoom * 100)}%`;
     $("zoom-fit").setAttribute("aria-pressed", following);
   },
+  label: (type) => t(`node.${type}`),
+  preview: (record) => summary(record),
 });
 
 async function api(path, body, method = "POST") {
@@ -41,7 +40,7 @@ async function api(path, body, method = "POST") {
   try {
     response = await fetch(path, options);
   } catch {
-    throw new Error("The app is not answering. Is it still running in the terminal?");
+    throw new Error(t("err.notAnswering"));
   }
   const answer = await response.json();
   if (!response.ok) throw new Error(answer.error);
@@ -87,17 +86,80 @@ async function refreshHistory() {
     ...runs.map((run) =>
       el("li", {}, el("button", { onclick: () => go(`run/${run.id}`), "aria-current": String(run.id === app.run?.id) },
         el("strong", {}, run.spec.steps[0]),
-        el("span", { "data-status": run.status }, STATUS[run.status]), el("span", {}, ` ${when(run.created)}`)))),
+        el("span", { "data-status": run.status }, statusText(run.status)), el("span", {}, ` ${when(run.created)}`)))),
   );
-  if (!runs.length) $("history").append(el("li", { class: "hint" }, "Jobs you start will be listed here."));
+  if (!runs.length) $("history").append(el("li", { class: "hint" }, t("nav.jobsEmpty")));
+}
+
+const modelSettings = $("job-form").elements;
+const modelQuery = () => new URLSearchParams({
+  model: modelSettings.model.value, base_url: modelSettings.base_url.value.trim(),
+}).toString();
+
+let infoRequest = 0;
+let reportedContext = null;
+
+function updateLimits() {
+  const context = modelSettings.context_window.valueAsNumber;
+  const output = modelSettings.max_output_tokens.valueAsNumber;
+  const limit = Math.floor(context / 4);
+  const notice = $("model-limit");
+  let problem = "";
+  if (!modelSettings.context_window.validity.valid) problem = "Enter a context window from 8,192 to 1,048,576 tokens.";
+  else if (!modelSettings.max_output_tokens.validity.valid || output > limit) {
+    problem = `Enter 256 to ${limit.toLocaleString()} output tokens. The harness reserves three quarters of the window for context.`;
+  }
+  const warning = reportedContext && context > reportedContext
+    ? "This exceeds the model’s reported context. Ollama may limit it." : "";
+  notice.classList.toggle("bad", Boolean(problem || warning));
+  notice.textContent = problem || warning || `Applies to each reply in the next job. Output limit up to ${limit.toLocaleString()} tokens.`;
+  return problem;
+}
+
+async function refreshModel() {
+  const request = ++infoRequest;
+  reportedContext = null;
+  updateLimits();
+  if ($("model-info").hidden) return;
+  const report = $("model-report");
+  report.textContent = "Reading model info from Ollama…";
+  const query = modelQuery();
+  const current = () => request === infoRequest && query === modelQuery();
+  try {
+    const info = await api(`/api/model-info?${query}`);
+    if (!current()) return;
+    reportedContext = info.model_context;
+    updateLimits();
+    const rows = [
+      ["Family", info.family], ["Parameters", info.size], ["Quantization", info.quantization],
+      ["Capabilities", info.capabilities?.join(", ")],
+      ["Model context (tokens)", info.model_context?.toLocaleString()],
+      ["Loaded context (tokens)", info.loaded ? info.active_context?.toLocaleString() : "Not loaded"],
+    ];
+    report.replaceChildren(
+      el("strong", {}, info.model),
+      el("dl", {}, ...rows.flatMap(([title, value]) => [el("dt", {}, title), el("dd", {}, value ?? "Not reported")])),
+      el("p", { class: "hint" }, "Loaded context is a snapshot from Ollama. Start sends the settings above without rewriting the model."),
+      info.parameters ? el("details", {}, el("summary", {}, "Ollama model defaults"), el("pre", {}, info.parameters)) : null,
+    );
+  } catch (error) {
+    if (current()) report.replaceChildren(el("p", { class: "bad" }, error.message));
+  }
+}
+
+function modelChanged() {
+  refreshModel();
+  refreshHealth();
 }
 
 async function refreshHealth() {
   const box = $("health");
   try {
     const form = $("job-form").elements;
-    const health = await api(`/api/health?${new URLSearchParams({ base_url: form.base_url.value, model: form.model.value || app.catalog.defaults.model })}`);
-    const chosen = form.model.value || app.catalog.defaults.model;
+    const query = modelQuery();
+    const health = await api(`/api/health?${query}`);
+    if (query !== modelQuery()) return;
+    const chosen = form.model.value;
     if (health.reachable) {
       const names = [...new Set([chosen, ...health.installed])];
       if (names.join() !== [...form.model.options].map((option) => option.value).join()) {
@@ -108,7 +170,7 @@ async function refreshHealth() {
     const problems = [...health.problems, ...app.catalog.problems];
     box.replaceChildren(
       ...problems.map((text) => el("p", { class: "bad" }, text)),
-      ...(health.facts.length ? health.facts : health.reachable ? ["Ollama is ready. The model loads when a job starts."] : []).map((text) => el("p", {}, text)),
+      ...(health.facts.length ? health.facts : health.reachable ? [t("health.ready")] : []).map((text) => el("p", {}, text)),
     );
   } catch (error) {
     box.replaceChildren(el("p", { class: "bad" }, error.message));
@@ -131,6 +193,7 @@ function agentChanged() {
   form.base_url.value = values.base_url;
   form.model.replaceChildren(el("option", { value: values.model }, values.model));
   form.timeout_hours.value = values.request_timeout_seconds / 3600;
+  modelChanged();
   $("tool-list").replaceChildren(...app.catalog.tools.filter((tool) => agent.tools.includes(tool.name)).map((tool) =>
     el("label", { class: "check" }, el("input", { type: "checkbox", name: "tool", value: tool.name, checked: true }), tool.title)));
   $("agent-file").textContent = agent.file;
@@ -148,12 +211,12 @@ function addStep() {
   const first = steps.children.length === 0;
   const area = el("textarea", {
     name: "step", "aria-label": first ? "What to do" : "Follow-up step", maxLength: 100000,
-    placeholder: first ? "" : "For example: Turn the findings into a one-page summary.",
+    placeholder: first ? "" : t("set.stepPlaceholder"),
     onkeydown: (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) $("job-form").requestSubmit(); },
   });
   const step = el("div", { class: "step" },
-    first ? null : el("div", { class: "step-head" }, el("span", {}, "Then, using the result above"),
-      el("button", { type: "button", class: "quiet", onclick: () => step.remove() }, "Remove")),
+    first ? null : el("div", { class: "step-head" }, el("span", {}, t("set.thenStep")),
+      el("button", { type: "button", class: "quiet", onclick: () => step.remove() }, t("set.remove"))),
     area);
   steps.append(step);
   area.focus();
@@ -201,6 +264,8 @@ async function start(event) {
   $("start").disabled = true;
   $("form-error").hidden = true;
   try {
+    const problem = updateLimits();
+    if (problem) throw new Error(problem);
     const run = await api("/api/runs", readForm());
     $("steps").replaceChildren();
     addStep();
@@ -272,7 +337,7 @@ function connect(id) {
   });
   source.addEventListener("end", () => source.close());
   source.onerror = () => {
-    $("run-now").textContent = "Lost the connection to the app. Trying again…";
+    $("run-now").textContent = t("err.lostConnection");
     if (source.readyState === EventSource.CLOSED && app.source === source) app.retry = setTimeout(() => connect(id), 3000);
   };
 }
@@ -290,13 +355,13 @@ const runningNode = () => [...app.nodes.values()].findLast((node) => node.status
 function nowText() {
   const { run } = app;
   const node = runningNode();
-  if (run.status === "queued") return node?.title ?? "Waiting to start";
-  if (run.status !== "running") return `${STATUS[run.status]}${run.message ? `. ${run.message.split("\n")[0]}` : ""}`;
-  if (!node) return "Working";
+  if (run.status === "queued") return node?.title ?? t("now.waitStart");
+  if (run.status !== "running") return `${statusText(run.status)}${run.message ? `. ${run.message.split("\n")[0]}` : ""}`;
+  if (!node) return t("now.working");
   if (node.type === "think") {
     const live = app.live?.node === node.id ? app.live : null;
-    if (!live) return "Reading what it has so far";
-    return live.content ? "Writing" : "Thinking about what to do next";
+    if (!live) return t("now.reading");
+    return live.content ? t("now.writing") : t("now.thinkNext");
   }
   return `${node.title}${summary(node) ? `: ${summary(node)}` : ""}`;
 }
@@ -361,7 +426,7 @@ function renderActivity(node) {
   const seconds = node.ended ? node.ended - node.started : null;
   const button = el("button", { class: node.status, "aria-current": String(node.id === app.selected), onclick: () => select(node.id, true) },
     el("i", { style: `--c:var(--${TYPES[node.type].color})` }), el("span", {}, node.title),
-    el("time", {}, seconds === null ? "now" : seconds >= 1 ? clock(seconds) : ""),
+    el("time", {}, seconds === null ? t("act.now") : seconds >= 1 ? clock(seconds) : ""),
     el("small", {}, summary(node)));
   const old = list.querySelector(`[data-id="${node.id}"]`);
   if (old) old.replaceChildren(button);
@@ -396,31 +461,31 @@ function renderDetails() {
   const pane = $("pane-details");
   const node = app.nodes.get(app.selected);
   if (!node) {
-    pane.replaceChildren(el("p", { class: "hint" }, "Choose a dot on the map, or a line under Activity, to see exactly what went in and what came out."));
+    pane.replaceChildren(el("p", { class: "hint" }, t("detail.choose")));
     return;
   }
   const kept = pane.dataset.node === node.id ? [...pane.querySelectorAll("pre")].map((pre) => [pre.scrollTop, pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30]) : [];
   const live = node.status === "running" && app.live?.node === node.id ? app.live : null;
   const { facts } = node;
   const meta = [
-    { running: "Happening now", ok: "", problem: "Ran into a problem", stopped: "Stopped" }[node.status],
+    { running: t("detail.running"), ok: "", problem: t("detail.problem"), stopped: t("detail.stopped") }[node.status],
     new Date(node.started * 1000).toLocaleTimeString(),
-    node.ended && node.ended - node.started >= 1 ? `took ${clock(node.ended - node.started)}` : "",
+    node.ended && node.ended - node.started >= 1 ? t("detail.took", { time: clock(node.ended - node.started) }) : "",
     facts.words_written ? `read ${facts.words_read.toLocaleString()} and wrote ${facts.words_written.toLocaleString()} tokens at ${facts.speed} per second` : "",
   ].filter(Boolean).join(", ");
-  const output = live ? [live.thinking && `Thinking\n${tail(live.thinking)}`, live.content && `Says\n${tail(live.content)}`].filter(Boolean).join("\n\n") : node.output;
+  const output = live ? [live.thinking && `${t("live.thinking")}\n${tail(live.thinking)}`, live.content && `${t("live.says")}\n${tail(live.content)}`].filter(Boolean).join("\n\n") : node.output;
   const result = node.type === "finish" || node.type === "check" ? null : output;
   const file = node.type === "tool" ? app.files.find((item) => item.chart && node.output.includes(item.path)) : null;
-  const inputTitle = { trigger: "What you asked for", task: "What it was told", think: "What was new to it", check: "The result it handed in" }[node.type] ?? "What went in";
-  const outputTitle = { trigger: "Settings", think: "What it thought and decided", check: "Verdict" }[node.type] ?? "What came out";
+  const inputTitle = { trigger: t("in.trigger"), task: t("in.task"), think: t("in.think"), check: t("in.check") }[node.type] ?? t("in.default");
+  const outputTitle = { trigger: t("out.trigger"), think: t("out.think"), check: t("out.check") }[node.type] ?? t("out.default");
   const input = node.input.trim() ? [el("h3", {}, inputTitle), ...(node.type === "tool" || node.type === "check" ? argumentBlocks(node.input) : [el("pre", {}, node.input)])] : [];
   const outcome = [
     el("h3", {}, outputTitle),
     file ? el("a", { class: "chart", href: fileUrl(file), target: "_blank" }, el("img", { src: fileUrl(file), alt: "Chart made in this step" })) : null,
-    output.trim() ? el("pre", {}, result ?? output) : el("p", { class: "hint" }, node.status === "running" ? "Waiting for the first words…" : "Nothing."),
+    output.trim() ? el("pre", {}, result ?? output) : el("p", { class: "hint" }, node.status === "running" ? t("detail.waiting") : t("detail.nothing")),
   ];
   pane.replaceChildren(
-    el("h2", {}, node.title), el("p", { class: "meta" }, meta), el("p", { class: "explain" }, TYPES[node.type].explain),
+    el("h2", {}, node.title), el("p", { class: "meta" }, meta), el("p", { class: "explain" }, t(`explain.${node.type}`)),
     ...(node.type === "think" ? [...outcome.filter(Boolean), ...input] : [...input, ...outcome.filter(Boolean)]),
   );
   pane.dataset.node = node.id;
@@ -437,29 +502,29 @@ function renderOneResult(result) {
   return [
     el("dl", { class: "numbers" }, ...shown.map(([name, value]) => el("div", {}, el("dt", {}, name.replaceAll("_", " ")), el("dd", {}, String(value))))),
     markdown(result.answer ?? JSON.stringify(result, null, 2)),
-    ...list("Risks", result.risks), ...list("Still uncertain", result.open_questions), ...list("Sources", sources),
+    ...list(t("result.risks"), result.risks), ...list(t("result.uncertain"), result.open_questions), ...list(t("result.sources"), sources),
   ];
 }
 
 function renderResult() {
   const { run, files } = app;
-  const key = JSON.stringify([run.id, run.status, run.message, run.results, files]);
+  const key = JSON.stringify([run.id, run.status, run.message, run.results, files, getLang()]);
   if (key === app.resultKey) return;
   app.resultKey = key;
   const charts = files.filter((file) => file.chart);
   const steps = run.results.flatMap((result, index) => [
-    ...(run.spec.steps.length > 1 ? [el("h2", { class: "step-title" }, `Step ${index + 1}`), el("p", { class: "step-task", title: run.spec.steps[index] }, run.spec.steps[index])] : []),
+    ...(run.spec.steps.length > 1 ? [el("h2", { class: "step-title" }, t("result.step", { n: index + 1 })), el("p", { class: "step-task", title: run.spec.steps[index] }, run.spec.steps[index])] : []),
     ...renderOneResult(result),
   ]);
   $("pane-result").replaceChildren(
     ...[
       run.status !== "done" && run.message ? el("p", { class: "notice" }, run.message) : null,
-      RESUMABLE.includes(run.status) ? el("label", { class: "answer" }, run.status === "blocked" ? "Your answer" : "Anything it should know (optional)",
-        el("textarea", { id: "answer", name: "answer", rows: 3 }), el("span", { class: "hint" }, "It is passed on when you press Continue. To give it a file, copy it into ", el("code", {}, run.folder))) : null,
-      !run.results.length && ACTIVE.has(run.status) ? el("p", { class: "hint" }, "The answer appears here when the job is finished. Files show up as soon as they are made.") : null,
+      RESUMABLE.includes(run.status) ? el("label", { class: "answer" }, run.status === "blocked" ? t("result.yourAnswer") : t("result.optional"),
+        el("textarea", { id: "answer", name: "answer", rows: 3 }), el("span", { class: "hint" }, t("result.continueHint"), el("code", {}, run.folder))) : null,
+      !run.results.length && ACTIVE.has(run.status) ? el("p", { class: "hint" }, t("result.waiting")) : null,
       ...charts.map((file) => el("a", { class: "chart", href: fileUrl(file), target: "_blank" }, el("img", { src: fileUrl(file), alt: file.path.split("/").at(-1) }))),
       ...steps,
-      ...(files.length ? [el("h3", {}, "Files"), el("ul", { class: "files" }, ...files.map((file) => el("li", {}, link(fileUrl(file), file.path.replace("/work/", "")), el("span", {}, size(file.size)))))] : []),
+      ...(files.length ? [el("h3", {}, t("result.files")), el("ul", { class: "files" }, ...files.map((file) => el("li", {}, link(fileUrl(file), file.path.replace("/work/", "")), el("span", {}, size(file.size)))))] : []),
     ].filter(Boolean),
   );
 }
@@ -521,12 +586,40 @@ async function setLimit() {
 
 /* ---------- Wiring ---------- */
 
-$("legend").replaceChildren(...Object.values(TYPES).filter((type) => type.legend).map((type) => el("li", { style: `--c:var(--${type.color})` }, type.legend)));
+function renderLegend() {
+  $("legend").replaceChildren(...LEGEND_TYPES.map((type) =>
+    el("li", {}, el("span", { class: "lgg" }, GLYPH[type]), el("span", { class: "lgk" }, t(`node.${type}`)))));
+}
+function markLang() {
+  for (const code of ["en", "ar"]) $(`lang-${code}`).setAttribute("aria-pressed", String(getLang() === code));
+}
+$("lang-en").onclick = () => setLang("en");
+$("lang-ar").onclick = () => setLang("ar");
+onLang(() => {
+  markLang();
+  renderLegend();
+  if (app.run) {
+    app.resultKey = null;
+    renderRun();
+    renderDetails();
+    graph.render();
+    for (const node of app.nodes.values()) renderActivity(node);
+  }
+  refreshHistory().catch(() => {});
+});
 $("new-job").onclick = () => go("new");
 $("add-step").onclick = addStep;
 $("job-form").onsubmit = start;
-$("job-form").elements.base_url.onchange = refreshHealth;
-$("job-form").elements.model.onchange = refreshHealth;
+modelSettings.base_url.onchange = modelChanged;
+modelSettings.model.onchange = modelChanged;
+modelSettings.context_window.oninput = updateLimits;
+modelSettings.max_output_tokens.oninput = updateLimits;
+$("show-model").onclick = () => {
+  $("model-info").hidden = !$("model-info").hidden;
+  $("show-model").setAttribute("aria-expanded", String(!$("model-info").hidden));
+  refreshModel();
+};
+$("refresh-model").onclick = refreshModel;
 $("menu").onclick = () => document.body.classList.toggle("menu-open");
 $("view-run").addEventListener("pointerdown", (event) => { if (!event.target.closest("#menu")) document.body.classList.remove("menu-open"); });
 $("stop").onclick = () => act("stop");
@@ -551,12 +644,15 @@ addEventListener("hashchange", route);
 setInterval(renderClock, 1000);
 setInterval(refreshHealth, 20000);
 
+initLang();
+markLang();
+renderLegend();
+
 try {
   app.catalog = await api("/api/catalog");
   buildForm();
   renderDetails();
   await route();
-  refreshHealth();
 } catch (error) {
   $("form-error").textContent = error.message;
   $("form-error").hidden = false;

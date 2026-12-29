@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Harness That Never Leaves Home</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Kalam:wght@300;400;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#1e1e2e;
+    --paper:#fdf6ec;
+    --mint:#d7f0e0;  --mint-b:#3f9d6d;
+    --peach:#ffe2d1; --peach-b:#e07a4f;
+    --sky:#d6ebff;   --sky-b:#3f7fc1;
+    --lav:#e7defa;   --lav-b:#7a5fc1;
+    --lemon:#fff3c4; --lemon-b:#caa023;
+    --rose:#ffd9df;  --rose-b:#cf4f67;
+    --grey:#eceae4;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; background:var(--paper);
+    background-image:
+      linear-gradient(rgba(30,30,46,.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(30,30,46,.04) 1px, transparent 1px);
+    background-size:26px 26px;
+    color:var(--ink);
+    font-family:'Kalam',cursive;
+    line-height:1.5;
+    padding:0 18px 90px;
+  }
+  .wrap{max-width:1000px;margin:0 auto}
+
+  /* hand-drawn box trick: irregular border-radius */
+  .sketch{
+    background:#fff;
+    border:2.6px solid var(--ink);
+    border-radius:255px 14px 225px 15px/15px 225px 18px 255px;
+    padding:22px 26px;
+    box-shadow:5px 6px 0 rgba(30,30,46,.14);
+    position:relative;
+  }
+  .sketch.alt{border-radius:14px 240px 16px 230px/230px 16px 240px 14px;}
+
+  h1{
+    font-family:'Caveat',cursive; font-weight:700;
+    font-size:clamp(2.4rem,6vw,4.2rem);
+    text-align:center; margin:.4em 0 .1em; line-height:1.05;
+  }
+  .sub{
+    font-family:'Caveat',cursive; font-size:clamp(1.2rem,3vw,1.7rem);
+    text-align:center; color:#555; margin:0 0 6px;
+  }
+  .tag{
+    text-align:center;font-size:.95rem;color:#777;margin-bottom:34px;
+  }
+  h2{
+    font-family:'Caveat',cursive;font-weight:700;
+    font-size:clamp(1.8rem,4vw,2.6rem);
+    margin:0 0 4px;
+  }
+  .scene{margin:30px 0;}
+  .scene-n{
+    font-family:'Caveat',cursive;font-weight:700;
+    display:inline-block;min-width:56px;height:56px;line-height:56px;
+    text-align:center;font-size:2rem;color:#fff;border-radius:50%;
+    margin-right:12px;box-shadow:3px 3px 0 rgba(30,30,46,.2);
+  }
+  .row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+  p.lead{font-size:1.18rem;margin:.5em 0}
+  .plain{font-size:1.08rem}
+  code{
+    font-family:'Kalam',cursive;font-weight:700;
+    background:var(--grey);border:1.5px solid #cfccc4;border-radius:7px;
+    padding:1px 7px;font-size:.98em;white-space:nowrap;
+  }
+  .pin{
+    display:inline-block;transform:rotate(-2deg);
+    font-family:'Caveat',cursive;font-size:1.25rem;font-weight:700;
+    padding:3px 12px;border:2px solid var(--ink);border-radius:40px 10px 40px 10px/10px 40px 10px 40px;
+    margin:4px 6px 4px 0;
+  }
+
+  /* the house / nested layers */
+  .house{max-width:720px;margin:10px auto 0;}
+  .layer{
+    border:2.6px solid var(--ink);
+    padding:16px 18px 18px;
+    margin:0 auto;
+    position:relative;
+    border-radius:18px 230px 20px 230px/230px 20px 230px 18px;
+  }
+  .layer .cap{
+    font-family:'Caveat',cursive;font-weight:700;font-size:1.3rem;
+    display:block;margin-bottom:4px;
+  }
+  .layer .d{font-size:.98rem;color:#333}
+  .L1{background:var(--sky)}
+  .L2{background:var(--mint)}
+  .L3{background:var(--lemon)}
+  .L4{background:var(--peach)}
+  .L5{background:#fff;border-style:dashed;}
+  .core{
+    background:var(--rose);text-align:center;
+    border-radius:50% 50% 48% 52%/52% 50% 50% 48%;
+    padding:20px;
+  }
+  .core b{font-family:'Caveat',cursive;font-size:1.5rem}
+
+  /* flow trace */
+  .flow{display:flex;flex-direction:column;gap:0;align-items:center;margin-top:10px}
+  .node{
+    width:min(560px,100%);text-align:center;padding:12px 16px;
+    border:2.4px solid var(--ink);background:#fff;
+    border-radius:200px 14px 200px 14px/14px 200px 14px 200px;
+    font-size:1rem;
+  }
+  .node .c{display:block;color:#555;font-size:.86rem;margin-top:2px}
+  .node.on{background:var(--mint)}
+  .node.gate{background:var(--lemon)}
+  .arrow{font-family:'Caveat',cursive;font-size:1.6rem;color:var(--peach-b);line-height:1;margin:2px 0}
+  .arrow small{display:block;font-size:.8rem;color:#888;font-family:'Kalam'}
+
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:10px}
+  @media(max-width:640px){.cols{grid-template-columns:1fr}}
+
+  .big-quote{
+    font-family:'Caveat',cursive;font-size:clamp(1.4rem,4vw,2rem);
+    text-align:center;color:var(--lav-b);margin:6px 0;
+  }
+  .foot{text-align:center;margin-top:40px;font-size:.92rem;color:#888}
+  .doodle{font-size:1.4rem}
+  .ref{color:#999;font-size:.82rem}
+  .wavy{border-bottom:3px wavy var(--peach-b);}
+  .legend{display:flex;gap:18px;flex-wrap:wrap;justify-content:center;margin:8px 0 0;font-size:.92rem}
+  .legend span{display:flex;align-items:center;gap:6px}
+  .dot{width:16px;height:16px;border:2px solid var(--ink);border-radius:50% 50% 48% 52%}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>The Harness That Never&nbsp;Leaves&nbsp;Home</h1>
+  <p class="sub">a little story about how every layer keeps the whole thing on your machine</p>
+  <p class="tag">✎ qwen-harness · local-only by design · even the words we give the model say so</p>
+
+  <!-- PROLOGUE -->
+  <div class="scene sketch">
+    <h2>Meet "the Job" 🧍</h2>
+    <p class="lead">A <b>Job</b> is a task we hand to a local AI model. It can run shell commands, open web pages,
+      poke at a target. Powerful — and a little curious. It would quite like to wander off your machine.</p>
+    <p class="plain">So the harness builds a <b>house with many walls</b>. The Job can work happily inside, but it
+      cannot slip out — unless <i>you</i> open a specific door. Here are the walls, from the street inward. 🏠</p>
+  </div>
+
+  <!-- SCENE 1 -->
+  <div class="scene">
+    <div class="row"><span class="scene-n" style="background:var(--sky-b)">1</span><h2>The front door only opens from inside</h2></div>
+    <div class="sketch">
+      <p class="lead">The web server listens on <code>127.0.0.1</code> — the address that means <b>"this computer, nobody else."</b></p>
+      <p class="plain">Not <code>0.0.0.0</code>. So your laptop, phone, or a stranger on the café Wi‑Fi simply
+        <b>cannot see it</b>. The door isn't locked against the street — there <i>is</i> no door onto the street.</p>
+      <span class="ref">server.py:269 · docstring: “Listens on this computer only.”</span>
+    </div>
+  </div>
+
+  <!-- SCENE 2 -->
+  <div class="scene">
+    <div class="row"><span class="scene-n" style="background:var(--mint-b)">2</span><h2>A bouncer checks you really came from home</h2></div>
+    <div class="sketch alt">
+      <p class="lead">Even a page open in your browser could try to trick the server. So a bouncer reads two notes on
+        every visitor:</p>
+      <p class="plain">
+        <span class="pin">Host must be localhost</span>
+        <span class="pin">Origin must be localhost</span>
+      </p>
+      <p class="plain">Anything else → <b>door slammed</b>, <code>403</code>. This stops a sneaky website from
+        quietly telling your harness "hey, start a job and send me the results." Other sites are strangers;
+        strangers don't get in.</p>
+      <span class="ref">server.py:102–112 · “Other websites … must not be able to start jobs or read results.”</span>
+    </div>
+  </div>
+
+  <!-- SCENE 3 -->
+  <div class="scene">
+    <div class="row"><span class="scene-n" style="background:var(--lemon-b)">3</span><h2>The brain lives next door, not overseas</h2></div>
+    <div class="sketch">
+      <p class="lead">The AI model runs in <b>Ollama</b>, and the harness will only talk to it at a plain, local
+        address: <code>http://localhost:11434</code>.</p>
+      <p class="plain">The address is pattern‑locked: <code>http://…</code> only — <b>no https, no faraway cloud URL</b>.
+        The thinking stays on your hardware; nothing is phoned to an outside AI service.</p>
+      <span class="ref">config.py:55 &amp; server.py:126 · base_url must match ^http://…</span>
+    </div>
+  </div>
+
+  <!-- SCENE 4 -->
+  <div class="scene">
+    <div class="row"><span class="scene-n" style="background:var(--peach-b)">4</span><h2>Inside the box: the lights are off by default</h2></div>
+    <div class="sketch alt">
+      <p class="lead">When the Job runs a command, it runs inside a <b>bubblewrap sandbox</b> that begins with
+        <code>--unshare-all</code> — every door shut, <b>including the network.</b></p>
+      <p class="plain">By default the Job has <b>no internet at all.</b> It can read and write only its own
+        <code>/work</code> folder. It can't see your home directory. It's a room with no windows.</p>
+      <span class="ref">workspace.py:190 · “Only the job folder is writable, and the home folder does not exist inside.”</span>
+    </div>
+  </div>
+
+  <!-- SCENE 5: THE GATE / the trace -->
+  <div class="scene">
+    <div class="row"><span class="scene-n" style="background:var(--lav-b)">5</span><h2>One door, one key: the permission slip</h2></div>
+    <div class="sketch">
+      <p class="lead">Network only comes back if an <b>agent file</b> carries a signed note that says
+        <code>internet: true</code>. Follow the key as it travels:</p>
+
+      <div class="flow">
+        <div class="node gate">📝 <b>agents/pentest.md</b><span class="c">internet: true  — the permission slip</span></div>
+        <div class="arrow">↓<small>read &amp; checked</small></div>
+        <div class="node">🧾 <b>Agent.internet</b><span class="c">agents.py:143 — bool(meta.get("internet", True))</span></div>
+        <div class="arrow">↓<small>copied onto the job's box</small></div>
+        <div class="node">📦 <b>Workspace.internet</b><span class="c">job.py:156 — replace(workspace, internet=agent.internet)</span></div>
+        <div class="arrow">↓<small>becomes a real flag</small></div>
+        <div class="node on">🌐 <b>bwrap --share-net</b><span class="c">workspace.py:190 — added only if internet is true</span></div>
+      </div>
+
+      <p class="plain" style="margin-top:14px">No slip → no <code>--share-net</code> → the room stays sealed.
+        The key is <b>per-agent</b>, so you decide exactly who may reach out.</p>
+    </div>
+  </div>
+
+  <!-- SCENE 6 -->
+  <div class="scene">
+    <div class="row"><span class="scene-n" style="background:var(--rose-b)">6</span><h2>Even with the door open, it can't peek at the neighbours</h2></div>
+    <div class="sketch alt">
+      <p class="lead">Suppose the slip is signed and the network is on. The built‑in <b>web tools still refuse private
+        addresses.</b></p>
+      <p class="plain">Before fetching anything, <code>check_public()</code> resolves the address and rejects it if
+        it isn't <b>globally public</b> — so the model can browse the real internet, but can't use the web tools to
+        quietly scan <i>your</i> router, printer, or other machines at home. It even re‑checks after every redirect.</p>
+      <span class="ref">tools/web.py:32–48 · “…may browse the internet, but not services on this computer or the home network.”</span>
+    </div>
+  </div>
+
+  <!-- SCENE 7: PROMPTS -->
+  <div class="scene">
+    <div class="row"><span class="scene-n" style="background:var(--lav-b)">7</span><h2>And the words themselves say: stay home</h2></div>
+    <div class="sketch">
+      <p class="lead">You asked whether even the <b>prompts</b> keep it local. They do. The pentest agent is
+        <i>told</i>, in plain language, where its world ends:</p>
+      <div class="cols">
+        <div class="sketch" style="background:var(--lemon);box-shadow:3px 4px 0 rgba(0,0,0,.12)">
+          “…an authorized security assessment against a <b>LOCAL target only</b>, under explicit written
+          authorization from the system owner.”
+          <div class="ref">agents/pentest.md:81</div>
+        </div>
+        <div class="sketch alt" style="background:var(--mint);box-shadow:3px 4px 0 rgba(0,0,0,.12)">
+          “Test <b>ONLY the target</b> URL/IP in the task. Never scan or probe anything else.
+          The target is <b>LOCAL</b> (localhost, 127.0.0.1, or a private address).”
+          <div class="ref">agents/pentest.md:103–104</div>
+        </div>
+      </div>
+      <p class="plain" style="margin-top:12px">So the boundary isn't only in the code walls — it's written into the
+        model's <b>instructions</b>, and even the out‑of‑band proof server binds to <code>127.0.0.1</code> with an
+        unguessable token. <span class="ref">oob_collaborator.py:24</span></p>
+    </div>
+  </div>
+
+  <!-- THE HOUSE PICTURE -->
+  <div class="scene sketch alt">
+    <h2 style="text-align:center">The whole house, in one picture 🏠</h2>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--sky)"></i> network wall</span>
+      <span><i class="dot" style="background:var(--mint)"></i> caller wall</span>
+      <span><i class="dot" style="background:var(--lemon)"></i> brain stays local</span>
+      <span><i class="dot" style="background:var(--peach)"></i> sandbox</span>
+      <span><i class="dot" style="background:var(--rose)"></i> the Job</span>
+    </div>
+    <div class="house" style="margin-top:14px">
+      <div class="layer L1">
+        <span class="cap">① Bind to 127.0.0.1 — nobody outside this machine can even reach it</span>
+        <div class="layer L2" style="margin-top:12px">
+          <span class="cap">② Host + Origin bouncer — only this page may drive it</span>
+          <div class="layer L3" style="margin-top:12px">
+            <span class="cap">③ Model + tools talk only to local http:// addresses</span>
+            <div class="layer L4" style="margin-top:12px">
+              <span class="cap">④ Sandbox: no network by default (--unshare-all)</span>
+              <div class="layer L5" style="margin-top:12px">
+                <span class="cap">⑤ door: internet:true → --share-net &nbsp; ⑥ web tools block private IPs</span>
+                <div class="core" style="margin-top:12px">
+                  <b>🧍 the Job</b><br>
+                  <span style="font-size:.95rem">⑦ even its prompt says: “LOCAL target only”</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MORAL -->
+  <div class="scene sketch">
+    <h2 style="text-align:center">The moral of the story</h2>
+    <p class="big-quote">Seven walls, one idea:<br>the harness is a workshop with the curtains drawn.</p>
+    <p class="plain" style="text-align:center;max-width:680px;margin:0 auto">
+      Work happens <b>inside</b>, on your machine. Reaching out is never the default — it is a single, visible,
+      per‑agent decision you make on purpose. And wherever a wall might be forgotten, the <b>words we hand the
+      model</b> repeat the rule: <span class="wavy">stay local, stay in scope.</span>
+    </p>
+  </div>
+
+  <p class="foot">
+    <span class="doodle">✦ ✎ ✦</span><br>
+    Drawn from the live code · server.py · workspace.py · job.py · agents.py · tools/web.py · agents/pentest.md
+  </p>
+
+</div>
+</body>
+</html>

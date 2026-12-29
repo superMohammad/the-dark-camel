@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Qwen workspace</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/png" href="/static/img/favicon.png">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<aside class="rail" id="rail">
+  <div class="rail-top">
+    <div class="brand"><img class="brand-mark" src="/static/img/logo-mark-light.png" alt="" width="24" height="24"><span data-i18n="brand">Qwen workspace</span></div>
+    <div class="langs" role="group" data-i18n-aria="lang.switch" aria-label="Language">
+      <button type="button" id="lang-en" data-lang="en" data-i18n="lang.en">EN</button>
+      <button type="button" id="lang-ar" data-lang="ar" data-i18n="lang.ar">عربي</button>
+    </div>
+  </div>
+  <button class="primary" id="new-job" data-i18n="nav.newJob">New job</button>
+  <h2 id="history-title" data-i18n="nav.yourJobs">Your jobs</h2>
+  <ul class="history" id="history" aria-labelledby="history-title"></ul>
+  <div class="health" id="health" role="status"></div>
+</aside>
+
+<main>
+  <section class="composer" id="view-compose">
+    <form id="job-form" novalidate>
+      <h1 data-i18n="compose.title">What should it do?</h1>
+      <div class="agents" id="agents" role="radiogroup" data-i18n-aria="compose.kind" aria-label="Kind of job"></div>
+      <div class="settings model-picker" role="group" data-i18n-aria="set.headAria" aria-label="Model and provider">
+        <label><span class="field-label"><span data-i18n="set.provider">Provider</span>
+            <span class="hintdot" tabindex="0" role="note" data-i18n-title="set.providerHint" data-i18n-aria="set.providerHint" title="">i</span></span>
+          <select name="provider">
+            <option value="ollama" data-i18n="provider.ollama">Local Ollama</option>
+            <option value="openai" data-i18n="provider.openai">OpenAI-compatible API</option>
+          </select></label>
+        <label><span data-i18n="set.model">Model</span>
+          <input name="model" type="text" list="model-list" autocomplete="off" spellcheck="false" placeholder="model name">
+          <datalist id="model-list"></datalist></label>
+        <label class="key-field wide" hidden><span class="field-label"><span data-i18n="set.apiKey">API key</span>
+            <span class="hintdot" tabindex="0" role="note" data-i18n-title="set.apiKeyHint" data-i18n-aria="set.apiKeyHint" title="">i</span></span>
+          <input name="api_key" type="password" autocomplete="off" data-i18n-ph="set.apiKeyPh" placeholder="Paste your provider key — kept only for this job"></label>
+        <label><span data-i18n="set.temp">Temperature (0 to 2)</span>
+          <input name="temperature" type="number" min="0" max="2" step="0.1"></label>
+        <div class="wide model-limits">
+          <label><span data-i18n="set.context">Context window (tokens)</span>
+            <input name="context_window" type="number" min="8192" max="1048576" required></label>
+          <label><span data-i18n="set.maxout">Max output (tokens)</span>
+            <input name="max_output_tokens" type="number" min="256" required></label>
+          <button type="button" class="quiet" id="test-provider" aria-expanded="false" aria-controls="model-info" data-i18n="set.checkModel">Check model</button>
+        </div>
+        <p class="wide hint" id="model-limit" aria-live="polite"></p>
+        <div class="wide" id="model-info" hidden>
+          <button type="button" class="quiet" id="refresh-model" data-i18n="set.refresh">Refresh</button>
+          <div id="model-report" role="status"></div>
+        </div>
+      </div>
+      <div class="settings run-options" role="group" data-i18n-aria="set.runOptionsAria" aria-label="Run options">
+        <label><span class="field-label"><span data-i18n="set.sweeps">Hunting passes</span>
+            <span class="hintdot" tabindex="0" role="note" data-i18n-title="set.sweepsHint" data-i18n-aria="set.sweepsHint" title="">i</span></span>
+          <input name="finding_sweeps" type="number" min="1" max="20" step="1" value="1"></label>
+        <p class="wide hint" id="sweeps-hint" data-i18n="set.sweepsNote">One pass runs your steps once. Set a higher number to keep hunting for more findings, then write one combined report.</p>
+      </div>
+      <div id="steps"></div>
+      <button type="button" class="quiet" id="add-step" data-i18n="set.addStep">Add a follow-up step</button>
+      <p class="form-error" id="form-error" role="alert" hidden></p>
+      <div class="form-actions">
+        <button class="primary" id="start" type="submit" data-i18n="set.start">Start</button>
+        <details class="advanced">
+          <summary data-i18n="set.settings">Settings</summary>
+          <div class="settings">
+            <label class="wide"><span data-i18n="set.goal">Overall goal, if the steps need context</span>
+              <input name="goal" type="text" autocomplete="off"></label>
+            <label class="wide"><span data-i18n="set.baseUrl">Ollama address</span>
+              <input name="base_url" type="text" autocomplete="off"></label>
+            <label><span data-i18n="set.timeout">Longest wait per answer (hours)</span><input name="timeout_hours" type="number" min="0.1" step="any"></label>
+            <label><span data-i18n="set.maxThinking">Longest thinking per turn (tokens)</span><input name="max_thinking_tokens" type="number" min="200" data-i18n-ph="set.noLimit" placeholder="No limit"></label>
+            <label><span data-i18n="set.maxMinutes">Time limit for the job (minutes)</span><input name="max_minutes" type="number" min="1" data-i18n-ph="set.noLimit" placeholder="No limit"></label>
+            <label><span data-i18n="set.maxTurns">Turns per attempt</span><input name="max_turns" type="number" min="1" data-i18n-ph="set.noLimit" placeholder="No limit"></label>
+            <label><span data-i18n="set.maxToolCalls">Tools per turn</span><input name="max_tool_calls_per_turn" type="number" min="1" data-i18n-ph="set.noLimit" placeholder="No limit"></label>
+            <label><span data-i18n="set.compactAt">Compact memory when this full (%)</span><input name="compact_at_percent" type="number" min="30" max="80"></label>
+            <label><span data-i18n="set.maxAttempts">Attempts per step</span><input name="max_attempts" type="number" min="1" max="100"></label>
+            <label class="check"><input name="whole_model_on_gpu" type="checkbox"><span data-i18n="set.wholeGpu">Whole model on the graphics card (fastest)</span></label>
+            <label class="check"><input name="thinking" type="checkbox"><span data-i18n="set.reason">Reason before acting</span></label>
+            <fieldset class="wide"><legend data-i18n="set.toolsLegend">Tools it may use</legend><div class="tool-list" id="tool-list"></div></fieldset>
+            <p class="wide hint" id="agent-limits"></p>
+            <p class="wide hint" id="agent-file-hint">This agent is the file <code id="agent-file"></code>. Copy it to make your own.</p>
+          </div>
+        </details>
+      </div>
+    </form>
+  </section>
+
+  <section class="run" id="view-run" hidden>
+    <header class="run-head">
+      <button class="icon menu" id="menu" data-i18n-aria="nav.showJobs" aria-label="Show jobs">☰</button>
+      <div class="run-title">
+        <h1 id="run-title"></h1>
+        <p id="run-now" role="status"></p>
+      </div>
+      <dl class="figures">
+        <div><dt data-i18n="run.time">Time</dt><dd id="fig-time">0:00</dd></div>
+        <div><dt data-i18n="run.turns">Turns</dt><dd id="fig-turns">0</dd></div>
+        <div><dt data-i18n="run.tools">Tools used</dt><dd id="fig-tools">0</dd></div>
+        <div><dt data-i18n="run.memory">Memory in use</dt><dd id="fig-memory">0%</dd></div>
+        <div id="fig-limit-box" hidden><dt data-i18n="run.timeLimit">Time limit</dt><dd><input id="fig-limit" class="limit" type="number" min="1" step="1" inputmode="numeric" placeholder="none" aria-label="Time limit in minutes; empty means no limit" /><span class="unit" data-i18n="run.unitMin">min</span></dd></div>
+      </dl>
+      <button class="danger" id="stop" hidden data-i18n="run.stop">Stop</button>
+      <button class="primary" id="resume" hidden data-i18n="run.continue">Continue</button>
+    </header>
+    <div class="run-body">
+      <div class="map">
+        <div class="map-caption"><strong data-i18n="graph.title">Run graph</strong><span class="flow" data-i18n="graph.flow">flow</span></div>
+        <div id="graph" class="graph" tabindex="0" role="application" data-i18n-aria="graph.aria" aria-label="Map of everything the job did. Use the arrow keys to move between steps."></div>
+        <ul class="legend" id="legend"></ul>
+        <div class="tip" id="tip" hidden></div>
+        <div class="zoom">
+          <button class="icon" id="zoom-in" data-i18n-aria="graph.zoomIn" data-i18n-title="graph.zoomIn" aria-label="Zoom in" title="Zoom in">+</button>
+          <output id="zoom-level">100%</output>
+          <button class="icon" id="zoom-out" data-i18n-aria="graph.zoomOut" data-i18n-title="graph.zoomOut" aria-label="Zoom out" title="Zoom out">−</button>
+          <button class="wide" id="zoom-fit" aria-pressed="true" data-i18n="graph.fit" data-i18n-title="graph.fitTitle" title="Keep the whole map in view">Fit</button>
+        </div>
+      </div>
+      <aside class="panel">
+        <div class="tabs" role="tablist">
+          <button role="tab" id="tab-activity" aria-controls="pane-activity" aria-selected="true" data-i18n="tab.activity">Activity</button>
+          <button role="tab" id="tab-details" aria-controls="pane-details" aria-selected="false" data-i18n="tab.details">Details</button>
+          <button role="tab" id="tab-result" aria-controls="pane-result" aria-selected="false" data-i18n="tab.result">Result</button>
+        </div>
+        <div class="pane" id="pane-activity" role="tabpanel" aria-labelledby="tab-activity"><ol id="activity"></ol></div>
+        <div class="pane" id="pane-details" role="tabpanel" aria-labelledby="tab-details" hidden></div>
+        <div class="pane" id="pane-result" role="tabpanel" aria-labelledby="tab-result" hidden></div>
+      </aside>
+    </div>
+  </section>
+</main>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

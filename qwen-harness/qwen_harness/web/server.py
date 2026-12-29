@@ -17,7 +17,7 @@ from typing import cast
 from qwen_harness.catalog import load_catalog
 from qwen_harness.config import DEFAULT_SPEC, SpecError
 from qwen_harness.jsontypes import Json, JsonObject
-from qwen_harness.llm import OllamaClient, model_health
+from qwen_harness.llm import OllamaClient, OllamaError, model_health, model_info
 from qwen_harness.web.runs import ACTIVE, Run, RunConflict, RunManager, RunNotFound
 
 log = logging.getLogger(__name__)
@@ -121,12 +121,21 @@ def build_handler(manager: RunManager, project: Path) -> type[BaseHTTPRequestHan
                 self._file(target, PAGE_POLICY)
             elif path == "/api/catalog":
                 self._json(200, catalog_json(project))
-            elif path == "/api/health":
+            elif path in {"/api/health", "/api/model-info"}:
                 url = query.get("base_url", [str(DEFAULT_SPEC["base_url"])])[0]
                 if not re.fullmatch(r"http://[^/\s]+/?", url):
                     raise BadRequest("base_url must look like http://localhost:11434")
                 model = query.get("model", [str(DEFAULT_SPEC["model"])])[0]
-                self._json(200, cast(JsonObject, asdict(model_health(OllamaClient(url), model))))
+                try:
+                    client = OllamaClient(url)
+                    if path == "/api/model-info":
+                        self._json(200, model_info(client, model))
+                    else:
+                        self._json(200, cast(JsonObject, asdict(model_health(client, model))))
+                except OllamaError as error:
+                    self._json(502, {"error": str(error)})
+                except ValueError as error:
+                    raise BadRequest("Check the Ollama address and port.") from error
             elif path == "/api/runs":
                 self._json(200, {"runs": [run_json(run, manager) for run in manager.all()]})
             elif match := re.fullmatch(r"/api/runs/([\w-]+)", path):

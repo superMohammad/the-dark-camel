@@ -1,385 +1,279 @@
-/* Force-directed map of a run, in the manner of Obsidian's graph view. */
+/* A clear, layered DAG of a run, drawn top to bottom.
+   Replaces the old force-directed map: deterministic layout (row = longest path from a root),
+   orthogonal connectors, and a card per node that shows its result inside. Pure DOM + SVG, no canvas. */
 
-const SIZE = { trigger: 11, task: 11, finish: 12, check: 8, trim: 8, think: 7, tool: 7, setup: 5 };
-const LANDMARKS = new Set(["trigger", "task", "finish"]);
-const MIN_ZOOM = 0.02;
-const MAX_ZOOM = 4;
-const REACH = 130;
+const GLYPH = { trigger: "◆", setup: "▦", task: "▣", think: "◇", tool: "▸", check: "✓", trim: "⊟", finish: "◉" };
+const NS = "http://www.w3.org/2000/svg";
+const NW = 196, NH = 78, COLW = 220, ROWV = 112, PADX = 48, PADY = 34;
+const MIN_ZOOM = 0.25, MAX_ZOOM = 2;
+// node status (running | ok | problem | stopped) -> a colour-free state class
+const STATE = { running: "run", ok: "done", problem: "bad", stopped: "stopped" };
 
 export class GraphView {
-  constructor(canvas, { colors, onSelect, onHover, onCamera }) {
-    Object.assign(this, { canvas, colors, onSelect, onHover, onCamera });
-    this.context = canvas.getContext("2d");
+  constructor(container, { colors, onSelect, onHover, onCamera, label, preview }) {
+    Object.assign(this, { container, colors, onSelect, onHover, onCamera });
+    this.label = label ?? ((type) => type);
+    this.preview = preview ?? ((record) => (record.output || record.input || "").split("\n").map((line) => line.trim()).find(Boolean) ?? "");
     this.calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    container.classList.add("dag");
+    this.inner = document.createElement("div");
+    this.inner.className = "dag-inner";
+    this.svg = document.createElementNS(NS, "svg");
+    this.svg.setAttribute("class", "dag-edges");
+    this.inner.append(this.svg);
+    container.append(this.inner);
+    this.buttons = new Map();
     this.clear();
-    new ResizeObserver(() => this.#resize()).observe(canvas);
     this.#listen();
   }
 
   clear() {
-    this.nodes = [];
-    this.index = new Map();
-    this.camera = { x: 0, y: 0, zoom: 1 };
-    this.following = true;
-    this.heat = 0;
+    this.records = new Map();
+    this.order = [];
     this.selected = null;
-    this.hovered = null;
-    this.path = new Set();
-    this.#wake();
+    this.zoom = 1;
+    this.following = true;
+    this.buttons.clear();
+    this.inner.querySelectorAll(".gnode").forEach((node) => node.remove());
+    this.svg.replaceChildren();
+    this.#schedule();
   }
 
   upsert(record) {
-    const known = this.index.get(record.id);
-    if (known) known.record = record;
-    else {
-      const parents = record.parents.map((id) => this.index.get(id)).filter(Boolean);
-      const from = parents.at(-1);
-      // A winding river that widens as the job grows: it fills the canvas and still reads from start to finish.
-      const depth = from ? from.depth + 1 : 0;
-      const phase = from ? from.phase + (2 * Math.PI) / (18 + depth * 0.22) : 0;
-      const heading = 1.95 * Math.cos(phase);
-      const sibling = from ? this.nodes.filter((other) => other.parents.at(-1) === from).length : 0;
-      const side = sibling ? (sibling % 2 ? 1 : -1) * Math.ceil(sibling / 2) * 30 : 0;
-      const node = {
-        record, parents, depth, phase, vx: 0, vy: 0, held: false,
-        x: from ? from.x + Math.cos(heading) * 52 - Math.sin(heading) * side : 0,
-        y: from ? from.y + Math.sin(heading) * 52 + Math.cos(heading) * side : 0,
-        born: performance.now(),
-      };
-      this.nodes.push(node);
-      this.index.set(record.id, node);
-      this.heat = Math.max(this.heat, 0.6);
-    }
-    this.#wake();
+    if (!this.records.has(record.id)) this.order.push(record.id);
+    this.records.set(record.id, record);
+    this.#schedule();
   }
 
   settle() {
-    for (let i = 0; i < 260 && this.heat > 0.02; i++) this.#step();
-    this.camera = this.#fitted();
-    this.#wake();
+    this.following = true;
+    this.#render();
+    this.fit();
   }
 
   select(id, center) {
-    this.selected = this.index.get(id) ?? null;
-    this.path = new Set();
-    const queue = this.selected ? [this.selected] : [];
-    for (let node = queue.pop(); node; node = queue.pop()) {
-      if (this.path.has(node)) continue;
-      this.path.add(node);
-      queue.push(...node.parents);
-    }
-    if (center && this.selected && (!this.following || this.camera.zoom < 0.45)) {
-      this.following = false;
-      this.camera.zoom = Math.max(this.camera.zoom, 0.8);
-      this.camera.x = this.selected.x;
-      this.camera.y = this.selected.y;
-    }
-    this.#wake();
+    this.selected = id ?? null;
+    this.#paint();
+    if (center && id) this.#reveal(id);
   }
 
-  zoomBy(factor, at) {
+  zoomBy(factor, pivot) {
     this.following = false;
-    const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, this.camera.zoom * factor));
-    if (at) {
-      const before = this.#toWorld(at);
-      this.camera.zoom = zoom;
-      const after = this.#toWorld(at);
-      this.camera.x += before.x - after.x;
-      this.camera.y += before.y - after.y;
-    } else this.camera.zoom = zoom;
-    this.#wake();
+    this.#setZoom(this.zoom * factor, pivot);
   }
 
   fit() {
+    const { clientWidth: cw, clientHeight: ch } = this.container;
+    if (!this.w || !cw) { this.onCamera(this.zoom, this.following); return; }
     this.following = true;
-    this.#wake();
+    this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.min((cw - 2 * PADX) / this.w, (ch - 2 * PADY) / this.h, 1)));
+    this.#apply();
+    this.container.scrollLeft = Math.max(0, (this.w * this.zoom - cw) / 2);
+    this.container.scrollTop = 0;
+    this.onCamera(this.zoom, true);
   }
 
-  screenPosition(id) {
-    const node = this.index.get(id);
-    return node && this.#toScreen(node);
-  }
+  /* re-render after a language change (labels/previews) */
+  render() { this.#render(); }
 
-  #resize() {
-    const { clientWidth, clientHeight } = this.canvas;
-    this.width = clientWidth;
-    this.height = clientHeight;
-    this.canvas.width = clientWidth * devicePixelRatio;
-    this.canvas.height = clientHeight * devicePixelRatio;
-    this.#wake();
-  }
+  /* ---------- internals ---------- */
 
-  #toScreen({ x, y }) {
-    const { camera } = this;
-    return { x: (x - camera.x) * camera.zoom + this.width / 2, y: (y - camera.y) * camera.zoom + this.height / 2 };
-  }
-
-  #toWorld({ x, y }) {
-    const { camera } = this;
-    return { x: (x - this.width / 2) / camera.zoom + camera.x, y: (y - this.height / 2) / camera.zoom + camera.y };
-  }
-
-  #fitted() {
-    if (!this.nodes.length || !this.width) return { x: 0, y: 0, zoom: 1 };
-    const xs = this.nodes.map((node) => node.x);
-    const ys = this.nodes.map((node) => node.y);
-    const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    const zoom = Math.min((this.width - 170) / (right - left + 1), (this.height - 150) / (bottom - top + 1), 1.5);
-    return { x: (left + right) / 2, y: (top + bottom) / 2, zoom: Math.max(MIN_ZOOM, zoom) };
-  }
-
-  #step() {
-    const { nodes, heat } = this;
-    for (let i = 0; i < nodes.length; i++) {
-      const a = nodes[i];
-      for (let j = i + 1; j < nodes.length; j++) {
-        const b = nodes[j];
-        let dx = b.x - a.x;
-        let dy = b.y - a.y;
-        if (Math.abs(dx) > REACH || Math.abs(dy) > REACH) continue;
-        if (!dx && !dy) [dx, dy] = [0.1 * (j - i), 0.1];
-        const push = (420 * heat) / Math.max(dx * dx + dy * dy, 60);
-        const distance = Math.hypot(dx, dy);
-        dx = (dx / distance) * push;
-        dy = (dy / distance) * push;
-        a.vx -= dx; a.vy -= dy;
-        b.vx += dx; b.vy += dy;
-      }
-      for (const parent of a.parents) {
-        const dx = a.x - parent.x;
-        const dy = a.y - parent.y;
-        const distance = Math.hypot(dx, dy) || 1;
-        const pull = ((distance - 58) / distance) * 0.09 * heat;
-        a.vx -= dx * pull; a.vy -= dy * pull;
-        parent.vx += dx * pull; parent.vy += dy * pull;
-      }
-    }
-    for (const node of nodes) {
-      node.vx *= 0.72;
-      node.vy *= 0.72;
-      if (!node.held) {
-        node.x += node.vx;
-        node.y += node.vy;
-      }
-    }
-    this.heat *= 0.988;
-  }
-
-  #wake() {
+  #schedule() {
     if (this.frame) return;
-    this.frame = requestAnimationFrame(() => {
-      this.frame = null;
-      this.#tick();
+    this.frame = requestAnimationFrame(() => { this.frame = null; this.#render(); });
+  }
+
+  #layout() {
+    const records = this.order.map((id) => this.records.get(id));
+    const by = this.records;
+    const depth = new Map();
+    const rowOf = (id) => {
+      if (depth.has(id)) return depth.get(id);
+      const parents = (by.get(id)?.parents ?? []).filter((p) => by.has(p));
+      const value = parents.length ? 1 + Math.max(...parents.map(rowOf)) : 0;
+      depth.set(id, value);
+      return value;
+    };
+    const rows = new Map();
+    for (const record of records) {
+      const r = rowOf(record.id);
+      (rows.get(r) ?? rows.set(r, []).get(r)).push(record);
+    }
+    const pos = new Map();
+    for (const r of [...rows.keys()].sort((a, b) => a - b)) {
+      const list = rows.get(r);
+      const want = list.map((rec) => {
+        const parents = rec.parents.filter((p) => pos.has(p));
+        return parents.length ? parents.reduce((s, p) => s + pos.get(p).px, 0) / parents.length : 0;
+      });
+      const order = list.map((_, i) => i).sort((a, b) => want[a] - want[b]);
+      const mean = want.reduce((s, v) => s + v, 0) / (want.length || 1);
+      const start = mean - ((list.length - 1) * COLW) / 2;
+      order.forEach((idx, slot) => pos.set(list[idx].id, { px: start + slot * COLW, row: r }));
+    }
+    const minPx = Math.min(0, ...[...pos.values()].map((p) => p.px));
+    const coords = new Map();
+    for (const [id, p] of pos) coords.set(id, { x: PADX + (p.px - minPx), y: PADY + p.row * ROWV });
+    const maxX = Math.max(PADX, ...[...coords.values()].map((c) => c.x));
+    const maxRow = Math.max(0, ...[...pos.values()].map((p) => p.row));
+    this.coords = coords;
+    this.w = maxX + NW + PADX;
+    this.h = PADY * 2 + maxRow * ROWV + NH;
+    return records;
+  }
+
+  #render() {
+    if (!this.records.size) {
+      this.svg.replaceChildren();
+      this.buttons.forEach((b) => b.remove());
+      this.buttons.clear();
+      this.w = this.h = 0;
+      this.onCamera(this.zoom, this.following);
+      return;
+    }
+    const records = this.#layout();
+    this.inner.style.width = `${this.w}px`;
+    this.inner.style.height = `${this.h}px`;
+    this.svg.setAttribute("width", this.w);
+    this.svg.setAttribute("height", this.h);
+    this.svg.setAttribute("viewBox", `0 0 ${this.w} ${this.h}`);
+
+    // edges
+    const paths = [];
+    for (const record of records) {
+      const child = this.coords.get(record.id);
+      for (const pid of record.parents) {
+        const parent = this.coords.get(pid);
+        if (!parent) continue;
+        const x1 = parent.x + NW / 2, y1 = parent.y + NH, x2 = child.x + NW / 2, y2 = child.y, my = y1 + (y2 - y1) / 2;
+        const path = document.createElementNS(NS, "path");
+        path.setAttribute("d", `M${x1} ${y1} V${my} H${x2} V${y2}`);
+        path.setAttribute("class", `dag-edge s-${STATE[record.status] ?? "done"}`);
+        path.dataset.to = record.id;
+        path.dataset.from = pid;
+        paths.push(path);
+      }
+    }
+    this.svg.replaceChildren(...paths);
+
+    // nodes
+    const seen = new Set();
+    for (const record of records) {
+      seen.add(record.id);
+      const c = this.coords.get(record.id);
+      let button = this.buttons.get(record.id);
+      if (!button) {
+        button = document.createElement("button");
+        button.className = "gnode";
+        button.dataset.id = record.id;
+        button.innerHTML = `<span class="kcol"></span><span class="ghead"><span class="gg"></span><span class="gkind"></span><span class="gflag"></span></span><span class="gtitle"></span><span class="gout" dir="ltr"></span>`;
+        button.addEventListener("click", () => this.onSelect(record.id));
+        button.addEventListener("pointerenter", (event) => this.onHover(record, this.#point(event)));
+        button.addEventListener("pointerleave", () => this.onHover(null));
+        this.inner.append(button);
+        this.buttons.set(record.id, button);
+      }
+      const state = STATE[record.status] ?? "done";
+      button.className = `gnode t-${record.type} s-${state}${record.id === this.selected ? " sel" : ""}`;
+      button.style.transform = `translate(${c.x}px, ${c.y}px)`;
+      button.querySelector(".gg").textContent = GLYPH[record.type] ?? "•";
+      button.querySelector(".gkind").textContent = this.label(record.type);
+      button.querySelector(".gtitle").textContent = record.title;
+      const out = this.preview(record);
+      button.querySelector(".gout").textContent = out || "";
+    }
+    for (const [id, button] of this.buttons) if (!seen.has(id)) { button.remove(); this.buttons.delete(id); }
+
+    this.#paint();
+    if (this.following) this.fit(); else this.#apply();
+    this.onCamera(this.zoom, this.following);
+  }
+
+  // highlight the selected node and the lineage of edges leading to it
+  #paint() {
+    const lineage = new Set();
+    if (this.selected) {
+      const stack = [this.selected];
+      while (stack.length) {
+        const id = stack.pop();
+        if (lineage.has(id)) continue;
+        lineage.add(id);
+        for (const p of this.records.get(id)?.parents ?? []) stack.push(p);
+      }
+    }
+    const tracing = lineage.size > 0;
+    this.inner.classList.toggle("tracing", tracing);
+    for (const [id, button] of this.buttons) {
+      button.classList.toggle("sel", id === this.selected);
+      button.classList.toggle("lit", lineage.has(id));
+    }
+    for (const path of this.svg.children) {
+      const lit = lineage.has(path.dataset.to) && lineage.has(path.dataset.from);
+      path.classList.toggle("lit", lit);
+    }
+  }
+
+  #apply() { this.inner.style.transform = `scale(${this.zoom})`; }
+
+  #setZoom(next, pivot) {
+    const z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next));
+    const { scrollLeft, scrollTop } = this.container;
+    const px = pivot ? pivot.x : this.container.clientWidth / 2;
+    const py = pivot ? pivot.y : this.container.clientHeight / 2;
+    const wx = (scrollLeft + px) / this.zoom, wy = (scrollTop + py) / this.zoom;
+    this.zoom = z;
+    this.#apply();
+    this.container.scrollLeft = wx * z - px;
+    this.container.scrollTop = wy * z - py;
+    this.onCamera(this.zoom, this.following);
+  }
+
+  #reveal(id) {
+    const c = this.coords?.get(id);
+    if (!c) return;
+    const cx = (c.x + NW / 2) * this.zoom, cy = (c.y + NH / 2) * this.zoom;
+    this.container.scrollTo({
+      left: cx - this.container.clientWidth / 2,
+      top: cy - this.container.clientHeight / 2,
+      behavior: this.calm ? "auto" : "smooth",
     });
   }
 
-  #tick() {
-    if (!this.width) return;
-    const moving = this.heat > 0.02;
-    if (moving) this.#step();
-    let gliding = false;
-    if (this.following && this.nodes.length) {
-      const goal = this.#fitted();
-      const ease = this.calm ? 1 : 0.12;
-      for (const key of ["x", "y", "zoom"]) {
-        const gap = goal[key] - this.camera[key];
-        this.camera[key] += gap * ease;
-        if (Math.abs(gap) > (key === "zoom" ? 0.002 : 0.3)) gliding = true;
-      }
-    }
-    this.#draw();
-    this.onCamera(this.camera.zoom, this.following);
-    const alive = !this.calm && this.nodes.some((node) => node.record.status === "running" || performance.now() - node.born < 500);
-    if (moving || gliding || alive) this.#wake();
-  }
-
-  #draw() {
-    const { context: ctx, camera } = this;
-    const now = performance.now();
-    ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-    ctx.clearRect(0, 0, this.width, this.height);
-    const tracing = this.path.size > 0;
-    const scale = Math.max(0.45, Math.min(1.7, Math.sqrt(camera.zoom)));
-    for (const node of this.nodes) {
-      const to = this.#toScreen(node);
-      for (const parent of node.parents) {
-        const from = this.#toScreen(parent);
-        const lit = this.path.has(node) && this.path.has(parent);
-        ctx.strokeStyle = ctx.fillStyle = lit ? this.colors.path : this.colors.line;
-        ctx.globalAlpha = tracing && !lit ? 0.4 : 1;
-        ctx.lineWidth = lit ? 2 : 1.2;
-        ctx.beginPath();
-        ctx.moveTo(from.x, from.y);
-        ctx.lineTo(to.x, to.y);
-        ctx.stroke();
-        const length = Math.hypot(to.x - from.x, to.y - from.y);
-        if (length > 34) {
-          const angle = Math.atan2(to.y - from.y, to.x - from.x);
-          ctx.save();
-          ctx.translate((from.x + to.x) / 2, (from.y + to.y) / 2);
-          ctx.rotate(angle);
-          ctx.beginPath();
-          ctx.moveTo(4, 0);
-          ctx.lineTo(-3, 3.5);
-          ctx.lineTo(-3, -3.5);
-          ctx.fill();
-          ctx.restore();
-        }
-      }
-    }
-    const taken = this.nodes.map((node) => {
-      const { x, y } = this.#toScreen(node);
-      const radius = SIZE[node.record.type] * scale;
-      return [x - radius, y - radius, x + radius, y + radius];
-    });
-    const newest = this.nodes.at(-1);
-    const ranked = [...this.nodes].sort((a, b) => this.#rank(b, newest) - this.#rank(a, newest));
-    for (const node of this.nodes) {
-      const { x, y } = this.#toScreen(node);
-      const { type, status } = node.record;
-      const grow = this.calm ? 1 : Math.min(1, (now - node.born) / 300);
-      const radius = SIZE[type] * scale * grow;
-      ctx.globalAlpha = tracing && !this.path.has(node) ? 0.45 : 1;
-      const color = this.colors[type];
-      if (status === "running") {
-        const beat = this.calm ? 0.5 : (Math.sin(now / 320) + 1) / 2;
-        ctx.fillStyle = color;
-        ctx.save();
-        ctx.globalAlpha = 0.16 + beat * 0.16;
-        ctx.beginPath();
-        ctx.arc(x, y, radius + 6 + beat * 5, 0, 7);
-        ctx.fill();
-        ctx.restore();
-      }
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, 7);
-      ctx.fillStyle = status === "problem" ? this.colors.ground : color;
-      ctx.fill();
-      if (status === "problem") {
-        ctx.strokeStyle = this.colors.problem;
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-      }
-      if (node === this.selected || node === this.hovered) {
-        ctx.beginPath();
-        ctx.arc(x, y, radius + 4, 0, 7);
-        ctx.strokeStyle = this.colors.ink;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-    }
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    ctx.font = '500 12px "Instrument Sans", sans-serif';
-    for (const node of ranked) {
-      const rank = this.#rank(node, newest);
-      if (rank === 0 && camera.zoom < 0.75) break;
-      const { x, y } = this.#toScreen(node);
-      const title = node.record.title;
-      const text = title.length > 30 ? `${title.slice(0, 29)}…` : title;
-      const half = ctx.measureText(text).width / 2;
-      const top = y + SIZE[node.record.type] * scale + 5;
-      const box = [x - half - 3, top, x + half + 3, top + 14];
-      if (rank < 3 && taken.some((other) => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1])) continue;
-      taken.push(box);
-      ctx.globalAlpha = tracing && !this.path.has(node) ? 0.5 : 1;
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = this.colors.ground;
-      ctx.strokeText(text, x, top);
-      ctx.fillStyle = rank ? this.colors.ink : this.colors.soft;
-      ctx.fillText(text, x, top);
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  #rank(node, newest) {
-    if (node === this.selected || node === this.hovered) return 4;
-    if (node === newest) return 3;
-    if (LANDMARKS.has(node.record.type)) return 2;
-    return node.record.status === "problem" ? 1 : 0;
-  }
-
-  #hit(point) {
-    let best = null;
-    let nearest = 16;
-    for (const node of this.nodes) {
-      const { x, y } = this.#toScreen(node);
-      const distance = Math.hypot(x - point.x, y - point.y);
-      if (distance < nearest) [best, nearest] = [node, distance];
-    }
-    return best;
-  }
-
-  #hover(node, point) {
-    if (node !== this.hovered) {
-      this.hovered = node;
-      this.canvas.classList.toggle("pointing", Boolean(node));
-      this.#wake();
-    }
-    this.onHover(node?.record ?? null, point);
+  #point(event) {
+    const box = this.container.getBoundingClientRect();
+    return { x: event.clientX - box.left, y: event.clientY - box.top };
   }
 
   #listen() {
-    const { canvas } = this;
-    const pointers = new Map();
-    let held = null;
-    let travelled = 0;
-    const at = (event) => ({ x: event.offsetX, y: event.offsetY });
-    canvas.addEventListener("pointerdown", (event) => {
-      canvas.setPointerCapture(event.pointerId);
-      pointers.set(event.pointerId, at(event));
-      travelled = 0;
-      held = pointers.size === 1 ? this.#hit(at(event)) : null;
-      this.#hover(null);
-    });
-    canvas.addEventListener("pointermove", (event) => {
-      const point = at(event);
-      const last = pointers.get(event.pointerId);
-      if (!last) {
-        this.#hover(this.#hit(point), point);
-        return;
-      }
-      const others = [...pointers].filter(([id]) => id !== event.pointerId).map(([, other]) => other);
-      travelled += Math.hypot(point.x - last.x, point.y - last.y);
-      pointers.set(event.pointerId, point);
-      if (others.length) {
-        const spread = (p) => Math.hypot(p.x - others[0].x, p.y - others[0].y) || 1;
-        this.zoomBy(spread(point) / spread(last), { x: (point.x + others[0].x) / 2, y: (point.y + others[0].y) / 2 });
-      } else if (travelled > 4) {
-        this.following = false;
-        if (held) {
-          Object.assign(held, this.#toWorld(point), { held: true, vx: 0, vy: 0 });
-          this.heat = Math.max(this.heat, 0.25);
-        } else {
-          canvas.classList.add("grabbing");
-          this.camera.x -= (point.x - last.x) / this.camera.zoom;
-          this.camera.y -= (point.y - last.y) / this.camera.zoom;
-        }
-        this.#wake();
-      }
-    });
-    const release = (event) => {
-      if (!pointers.delete(event.pointerId)) return;
-      canvas.classList.remove("grabbing");
-      if (held) held.held = false;
-      if (event.type === "pointerup" && travelled <= 4) this.onSelect(held?.record.id ?? null);
-      held = null;
-    };
-    canvas.addEventListener("pointerup", release);
-    canvas.addEventListener("pointercancel", release);
-    canvas.addEventListener("pointerleave", () => this.#hover(null));
-    canvas.addEventListener("wheel", (event) => {
+    const el = this.container;
+    el.addEventListener("wheel", (event) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
-      const lines = event.deltaMode === 1 ? 30 : 1;
-      this.zoomBy(Math.exp(-Math.max(-120, Math.min(120, event.deltaY * lines)) * 0.0022), at(event));
+      this.zoomBy(Math.exp(-event.deltaY * 0.0015), this.#point(event));
     }, { passive: false });
-    canvas.addEventListener("keydown", (event) => {
-      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
-      if (step && this.nodes.length) {
-        const current = this.selected ? this.nodes.indexOf(this.selected) : step > 0 ? -1 : this.nodes.length;
-        this.onSelect(this.nodes[Math.max(0, Math.min(this.nodes.length - 1, current + step))].record.id);
-      } else if (event.key === "+" || event.key === "=") this.zoomBy(1.3);
-      else if (event.key === "-") this.zoomBy(1 / 1.3);
+    // drag the background to pan
+    let dragging = null;
+    el.addEventListener("pointerdown", (event) => {
+      if (event.target.closest(".gnode")) return;
+      dragging = { x: event.clientX, y: event.clientY, left: el.scrollLeft, top: el.scrollTop };
+      el.setPointerCapture(event.pointerId);
+      el.classList.add("grabbing");
+    });
+    el.addEventListener("pointermove", (event) => {
+      if (!dragging) return;
+      el.scrollLeft = dragging.left - (event.clientX - dragging.x);
+      el.scrollTop = dragging.top - (event.clientY - dragging.y);
+    });
+    const end = () => { dragging = null; el.classList.remove("grabbing"); };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+    el.addEventListener("keydown", (event) => {
+      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+      if (step && this.order.length) {
+        const index = this.selected ? this.order.indexOf(this.selected) : (step > 0 ? -1 : this.order.length);
+        this.onSelect(this.order[Math.max(0, Math.min(this.order.length - 1, index + step))]);
+      } else if (event.key === "+" || event.key === "=") this.zoomBy(1.25);
+      else if (event.key === "-") this.zoomBy(1 / 1.25);
       else if (event.key === "0") this.fit();
       else if (event.key === "Escape") this.onSelect(null);
       else return;

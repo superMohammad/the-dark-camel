@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sample 2 · Stage Pipeline</title>
+<style>
+/* ============ Sample 2 — "Stage Pipeline"  (dark monochrome, horizontal) ============ */
+:root{
+  --canvas:#0b0b0d; --paper:#141417; --raise:#1b1b1f; --chip:#202025;
+  --ink:#f3f3f5; --soft:#b2b2b8; --dim:#73737a;
+  --line:#242428; --line2:#36363c; --fill:#f3f3f5;
+  --sans:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"JetBrains Mono","SF Mono",Menlo,monospace;
+  --r:9px; color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--canvas);color:var(--ink);font:14px/1.55 var(--sans);display:flex;overflow:hidden}
+h1,h2,h3,p,dl,dd{margin:0;padding:0}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:1px solid transparent;border-radius:var(--r);padding:8px 13px}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.btn-solid{background:var(--fill);color:var(--canvas);font-weight:600}
+.btn-line{border-color:var(--line2);color:var(--soft)}.btn-line:hover{border-color:var(--ink);color:var(--ink)}
+.mono{font-family:var(--mono)}
+
+.tip{position:relative;border-bottom:1px dotted var(--dim);cursor:help}
+.ic[data-tip]{position:relative;cursor:help}
+.tip[data-tip]:hover::after,.ic[data-tip]:hover::after{
+  content:attr(data-tip);position:absolute;left:0;top:calc(100% + 7px);z-index:60;width:max-content;max-width:260px;
+  background:var(--ink);color:var(--canvas);font:12px/1.45 var(--sans);padding:8px 10px;border-radius:6px;
+  box-shadow:0 10px 30px rgba(0,0,0,.5);white-space:normal;pointer-events:none;text-transform:none;letter-spacing:normal}
+.ic[data-tip]:hover::after{left:50%;transform:translateX(-50%)}
+
+/* status glyphs */
+.st{width:13px;height:13px;display:inline-block;position:relative}
+.st::before{content:"";position:absolute;inset:0;border-radius:50%}
+.st.done::before{background:var(--ink)}
+.st.run::before{border:2px solid var(--ink)}
+.st.run::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--ink);animation:beat 1.4s ease-in-out infinite}
+.st.wait::before{border:1.6px dashed var(--line2)}
+.st.bad::before{border:2px solid var(--ink)}
+.st.bad::after{content:"×";position:absolute;inset:-1px 0 0;text-align:center;font-weight:700;font-size:12px;line-height:13px}
+@keyframes beat{50%{opacity:.25}}
+
+/* sidebar (compact) */
+.rail{width:238px;flex:none;background:var(--paper);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:16px 12px;gap:6px}
+.brand{display:flex;align-items:center;gap:9px;font-weight:650;font-size:15px;padding:4px 6px 10px}
+.brand .mark{width:20px;height:20px;border:1.6px solid var(--ink);border-radius:5px;display:grid;place-items:center;font-size:11px}
+.rail h2{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:600;padding:12px 6px 4px}
+.job{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;padding:9px 10px;border-radius:var(--r)}
+.job:hover{background:var(--raise)}.job[aria-current=true]{background:var(--chip)}
+.job .st{margin-top:3px}.job b{font-weight:550;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.job span{font-size:12px;color:var(--dim)}
+.jobs{flex:1;overflow:auto;margin:0 -4px}
+.health{border-top:1px solid var(--line);padding:10px 6px 2px;font-size:12px;color:var(--dim);display:flex;gap:8px;align-items:center}
+
+/* main */
+main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{display:flex;align-items:center;gap:18px;padding:14px 22px;background:var(--paper);border-bottom:1px solid var(--line)}
+.top .title{flex:1;min-width:0}
+.top h1{font-size:15px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top .now{font-size:13px;color:var(--soft);display:flex;align-items:center;gap:7px;margin-top:2px}
+.figs{display:flex;gap:22px}.figs dt{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--dim);display:flex;gap:4px;align-items:center}
+.figs dd{font:550 16px/1.2 var(--mono);margin-top:2px}
+.figs .ic{width:13px;height:13px;border:1px solid var(--line2);border-radius:50%;display:inline-grid;place-items:center;font-size:9px;color:var(--dim)}
+
+.body{flex:1;display:flex;min-height:0}
+
+/* ---------- PIPELINE (hero, horizontal) ---------- */
+.flow{flex:1;min-width:0;overflow:auto;padding:26px 26px 40px}
+.flow-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+.flow-head h2{font-size:13px;letter-spacing:.05em;text-transform:uppercase;color:var(--dim);font-weight:600}
+.leg{display:flex;gap:14px;font-size:12px;color:var(--soft)}.leg span{display:flex;align-items:center;gap:5px}
+
+.pipe{display:flex;align-items:stretch;gap:0;min-width:min-content;padding-bottom:10px}
+.stage{width:248px;flex:none;background:var(--paper);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;overflow:hidden}
+.stage.active{border-color:var(--line2);box-shadow:0 0 0 1px var(--line2),0 12px 40px rgba(0,0,0,.35)}
+.stage-h{padding:13px 15px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+.stage-h .n{font:600 11px/1 var(--mono);color:var(--dim);border:1px solid var(--line2);border-radius:5px;padding:4px 6px}
+.stage-h b{font-weight:600;font-size:13.5px}
+.stage-h .st{margin-left:auto}
+.stage-sub{padding:7px 15px 0;font-size:12px;color:var(--dim)}
+.steps{padding:10px 12px 6px;display:flex;flex-direction:column;gap:5px;flex:1}
+.node{display:grid;grid-template-columns:24px 1fr auto;gap:9px;align-items:center;padding:8px 9px;border-radius:8px;cursor:pointer;text-align:left;width:100%;border:1px solid transparent}
+.node:hover{background:var(--raise)}.node[aria-current=true]{background:var(--raise);border-color:var(--line2)}
+.node .g{width:22px;height:22px;border:1px solid var(--line2);border-radius:6px;display:grid;place-items:center;font-size:12px}
+.node.run .g{animation:ring 1.6s ease-out infinite}
+@keyframes ring{0%{box-shadow:0 0 0 0 rgba(255,255,255,.22)}100%{box-shadow:0 0 0 9px rgba(255,255,255,0)}}
+.node b{font-weight:550;font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node small{color:var(--dim);font-size:11.5px}
+.node .k{font:10px/1 var(--mono);color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:2px 4px}
+.stage-f{padding:9px 15px;border-top:1px solid var(--line);font:11.5px/1 var(--mono);color:var(--dim);display:flex;justify-content:space-between}
+
+/* connector between stages */
+.link{flex:none;width:40px;display:flex;align-items:center;justify-content:center;color:var(--line2)}
+.link svg{width:40px;height:20px;overflow:visible}
+.link.done{color:var(--ink)}
+.link.run path{stroke-dasharray:4 4;animation:dash 1s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-8}}
+
+/* detail panel */
+.panel{width:min(400px,34vw);flex:none;background:var(--paper);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.ptabs{display:flex;gap:2px;padding:8px 12px 0;border-bottom:1px solid var(--line)}
+.ptabs button{border-radius:0;border-bottom:2px solid transparent;color:var(--dim);padding:9px 11px;font-weight:550}
+.ptabs button[aria-selected=true]{color:var(--ink);border-color:var(--ink)}
+.pbody{flex:1;overflow:auto;padding:18px 20px}
+.pbody h3{font-size:17px;font-weight:650}.pbody .meta{font-size:12px;color:var(--dim);margin-top:3px}
+.pbody .explain{color:var(--soft);margin:12px 0 2px}
+.pbody .lbl{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--dim);font-weight:600;margin:20px 0 6px}
+.pbody pre{margin:0;font:12.5px/1.6 var(--mono);white-space:pre-wrap;background:var(--canvas);border:1px solid var(--line);border-radius:7px;padding:12px;overflow:auto}
+@media(max-width:1040px){.panel{display:none}.figs{gap:14px}}
+</style>
+</head>
+<body>
+
+<aside class="rail">
+  <div class="brand"><span class="mark">◣</span> Qwen&nbsp;Workspace</div>
+  <button class="btn-solid" style="width:100%">+ New job</button>
+  <h2>Your jobs</h2>
+  <div class="jobs">
+    <button class="job" aria-current="true"><span class="st run"></span><span><b>Juice Shop — full assessment</b><span>Working · just now</span></span></button>
+    <button class="job"><span class="st done"></span><span><b>DVWA login bypass</b><span>Finished · 2h ago</span></span></button>
+    <button class="job"><span class="st bad"></span><span><b>API fuzzing run</b><span>Needs your help · yesterday</span></span></button>
+  </div>
+  <div class="health"><span class="st done" style="width:9px;height:9px"></span> Model ready · GPU 94%</div>
+</aside>
+
+<main>
+  <header class="top">
+    <div class="title">
+      <h1>Juice Shop — full assessment</h1>
+      <p class="now"><span class="st run" style="width:11px;height:11px"></span> Working — step 2 of 2, using <span class="mono">sqlmap</span></p>
+    </div>
+    <dl class="figs">
+      <div><dt>Elapsed</dt><dd>12:04</dd></div>
+      <div><dt>Turns <span class="ic" data-tip="One “turn” = the model reads what’s new, thinks, and takes one action.">i</span></dt><dd>34</dd></div>
+      <div><dt>Tools <span class="ic" data-tip="Each time the model ran a tool: a scan, a request, a script.">i</span></dt><dd>19</dd></div>
+      <div><dt>Memory <span class="ic" data-tip="How full the model’s context window is. Near full, older turns are compacted automatically.">i</span></dt><dd>58%</dd></div>
+    </dl>
+    <button class="btn-line">Stop</button>
+  </header>
+
+  <div class="body">
+    <section class="flow">
+      <div class="flow-head">
+        <h2>Pipeline — start to finish</h2>
+        <div class="leg">
+          <span><span class="st done" style="width:10px;height:10px"></span> done</span>
+          <span><span class="st run" style="width:10px;height:10px"></span> working</span>
+          <span><span class="st bad" style="width:10px;height:10px"></span> problem</span>
+        </div>
+      </div>
+      <div class="pipe" id="pipe"></div>
+    </section>
+
+    <aside class="panel">
+      <div class="ptabs"><button aria-selected="true">Details</button><button aria-selected="false">Result</button></div>
+      <div class="pbody" id="detail"></div>
+    </aside>
+  </div>
+</main>
+
+<script type="module">
+const G = { trigger:"●", setup:"⚙", task:"▣", think:"◇", tool:"▸", check:"✓", trim:"⊟", finish:"◉" };
+const KIND = { trigger:"start", setup:"setup", task:"step", think:"turn", tool:"tool", check:"check", trim:"compact", finish:"result" };
+const EXPLAIN = {
+  trigger:"Where you started the job. Everything after this follows from it.",
+  setup:"Getting ready: loading tools and checking the model is available.",
+  task:"The model starts on this step. The panel shows exactly what it was told.",
+  think:"The model read what was new, reasoned about it, and chose what to do next.",
+  tool:"The model ran a tool. The panel shows what it asked for and what came back.",
+  check:"The app checked the result with code — it does not take the model’s word.",
+  trim:"The conversation grew long, so older parts were compacted. The task carried on.",
+  finish:"The end of the job.",
+};
+// stages (left→right); each has inner activity nodes
+const STAGES = [
+  { n:"★", name:"Start", st:"done", sub:"Your request", turns:0, tools:0, nodes:[
+      { t:"trigger", st:"done", title:"Your request", sub:"localhost:3000" },
+      { t:"setup", st:"done", title:"Getting ready", sub:"24 tools loaded" } ] },
+  { n:"01", name:"Reconnaissance", st:"done", sub:"WSTG-INFO", turns:2, tools:2, nodes:[
+      { t:"task", st:"done", title:"Map surface", sub:"find entry points" },
+      { t:"think", st:"done", title:"Plan recon", sub:"scan then fingerprint" },
+      { t:"tool", st:"done", title:"nmap", sub:"3000 open · express" },
+      { t:"tool", st:"done", title:"whatweb", sub:"Angular SPA" },
+      { t:"check", st:"done", title:"Coverage", sub:"PASS" } ] },
+  { n:"02", name:"Injection", st:"run", sub:"WSTG-INPV", turns:3, tools:2, nodes:[
+      { t:"task", st:"done", title:"Test injection", sub:"SQLi · NoSQL · SSRF" },
+      { t:"think", st:"done", title:"Pick candidate", sub:"reflected search param" },
+      { t:"tool", st:"bad", title:"sqlmap", sub:"timed out — retry" },
+      { t:"trim", st:"done", title:"Compacted", sub:"summarised at 65%" },
+      { t:"tool", st:"run", title:"sqlmap", sub:"--technique=B …" } ] },
+  { n:"◉", name:"Finish", st:"wait", sub:"report & verdict", turns:0, tools:0, nodes:[
+      { t:"finish", st:"wait", title:"Write the report", sub:"waiting for step 2" } ] },
+];
+
+const pipe = document.getElementById("pipe");
+STAGES.forEach((s, i) => {
+  const stage = document.createElement("div");
+  stage.className = "stage" + (s.st==="run" ? " active":"");
+  stage.innerHTML = `
+    <div class="stage-h"><span class="n">${s.n}</span><b>${s.name}</b><span class="st ${s.st}"></span></div>
+    <div class="stage-sub">${s.sub||"&nbsp;"}</div>
+    <div class="steps"></div>
+    <div class="stage-f"><span>${s.turns} turns</span><span>${s.tools} tools</span></div>`;
+  const steps = stage.querySelector(".steps");
+  s.nodes.forEach((nd,j) => {
+    const b = document.createElement("button");
+    b.className = `node ${nd.st}`;
+    b.innerHTML = `<span class="g">${G[nd.t]}</span>
+      <span style="min-width:0"><b>${nd.title}</b><small>${nd.sub}</small></span>
+      <span class="k tip" data-tip="${EXPLAIN[nd.t].replace(/"/g,'&quot;')}">${KIND[nd.t]}</span>`;
+    b.addEventListener("click", ()=>showDetail(nd,b));
+    steps.appendChild(b);
+    if(nd.st==="run"){ setTimeout(()=>{b.setAttribute("aria-current","true");showDetail(nd,b);},0); }
+  });
+  pipe.appendChild(stage);
+  if(i < STAGES.length-1){
+    const link = document.createElement("div");
+    const cls = s.st==="done" ? "done" : s.st==="run" ? "run" : "";
+    link.className = "link "+cls;
+    link.innerHTML = `<svg viewBox="0 0 40 20"><path d="M0 10 H32" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M32 5 L40 10 L32 15 Z" fill="currentColor"/></svg>`;
+    pipe.appendChild(link);
+  }
+});
+
+function showDetail(nd,b){
+  document.querySelectorAll(".node[aria-current=true]").forEach(x=>x.setAttribute("aria-current","false"));
+  b.setAttribute("aria-current","true");
+  const word = {done:"Finished",run:"Happening now",bad:"Ran into a problem",wait:"Waiting"}[nd.st];
+  document.getElementById("detail").innerHTML = `
+    <h3>${nd.title}</h3>
+    <p class="meta">${KIND[nd.t]} · ${word}</p>
+    <p class="explain">${EXPLAIN[nd.t]}</p>
+    <div class="lbl">What went in</div>
+    <pre>${nd.t==="tool"?(nd.title==="sqlmap"?"sqlmap -u \"…/rest/products/search?q=1\" \\\n       --technique=B --batch":"nmap -sV -p- 127.0.0.1"):nd.sub}</pre>
+    <div class="lbl">What came out</div>
+    <pre>${nd.st==="run"?"Waiting for the first words…":nd.st==="bad"?"[CRITICAL] connection timed out — retrying":nd.sub}</pre>`;
+}
+</script>
+</body>
+</html>

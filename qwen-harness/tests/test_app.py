@@ -86,8 +86,13 @@ class AppCase(unittest.TestCase):
         self.project = self.folder / "project"
         for name in ("agents", "checks", "plugins", "prompts", "skills"):
             shutil.copytree(PROJECT / name, self.project / name)
-        # An agent and a generic tool of its own, so changing or removing the shipped ones never breaks a test.
-        (self.project / "agents/general.md").write_text("---\ntitle: Test\ndescription: d\n---\nYou are a test agent.")
+        # An agent and a generic tool of its own, so changing, adding or removing shipped plugins never breaks a
+        # test: the tool set is pinned, so plugin tools do not swell the prompt or the compaction token budget.
+        (self.project / "agents/general.md").write_text(
+            "---\ntitle: Test\ndescription: d\n"
+            "tools: [run_shell, run_python, read_file, write_file, edit_file, list_files, calculator]\n"
+            "---\nYou are a test agent."
+        )
         (self.project / "plugins/calc.py").write_text(CALC_PLUGIN)
         patch = mock.patch.object(llm, "RETRY_DELAYS_SECONDS", (0.01, 0.01, 0.01))
         patch.start()
@@ -139,6 +144,39 @@ class AppCase(unittest.TestCase):
 
     def nodes(self, run_id: str) -> list:
         return list(read_nodes(self.manager.trace_path(run_id)).values())
+
+
+class ModelSettings(AppCase):
+    def test_model_info_reads_metadata_without_generation(self) -> None:
+        fake = self.model(lambda body, n: submit())
+        path = f"/api/model-info?base_url={fake.url}&model="
+        status, info = self.api("GET", path + MODEL)
+        self.assertEqual(status, 200, info)
+        self.assertEqual(info["model_context"], 65536)
+        self.assertEqual(info["parameters"], "temperature 0.5")
+        self.assertFalse(info["loaded"])
+        self.assertIsNone(info["active_context"])
+        status, error = self.api("GET", path + "missing")
+        self.assertEqual(status, 502)
+        self.assertIn("model not found", error["error"])
+        self.assertEqual(fake.requests, [])
+
+    def test_explicit_options_reach_each_request(self) -> None:
+        fake = self.model(lambda body, n: submit())
+        run = self.finished(self.launch("first", "second", context_window=32768, max_output_tokens=4096,
+                                        temperature=0, whole_model_on_gpu=False))
+        self.assertEqual(run["status"], "done", run)
+        self.assertEqual(len(fake.requests), 2)
+        for request in fake.requests:
+            self.assertEqual(request["options"], {"num_ctx": 32768, "num_predict": 4096, "temperature": 0})
+
+    def test_oversized_output_rejected_before_generation(self) -> None:
+        fake = self.model(lambda body, n: submit())
+        status, error = self.api("POST", "/api/runs", {"agent": "general", "steps": ["test"], "base_url": fake.url,
+                                                       "context_window": 8192, "max_output_tokens": 2049})
+        self.assertEqual(status, 400)
+        self.assertIn("quarter", error["error"])
+        self.assertEqual(fake.requests, [])
 
 
 class HappyPath(AppCase):

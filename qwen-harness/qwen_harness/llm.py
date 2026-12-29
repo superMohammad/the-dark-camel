@@ -178,18 +178,61 @@ class OllamaClient:
             connection.close()
 
     def get(self, path: str) -> JsonObject:
+        return self._metadata("GET", path, None)
+
+    def show(self, model: str) -> JsonObject:
+        return self._metadata("POST", "/api/show", json.dumps({"model": model}).encode())
+
+    def _metadata(self, method: str, path: str, payload: bytes | None) -> JsonObject:
         connection = http.client.HTTPConnection(self._host, self._port, timeout=10)
         try:
-            connection.request("GET", path)
+            connection.request(method, path, payload, {"Content-Type": "application/json"})
             response = connection.getresponse()
             body = response.read()
             if response.status != 200:
-                raise OllamaError(f"Ollama answered HTTP {response.status} for {path}: {body[:500]!r}", retryable=False)
-            return cast(JsonObject, json.loads(body))
+                raise OllamaError(f"Ollama answered HTTP {response.status} for {path}: {body[:500]!r}", retryable=response.status >= 500)
+            result = cast(JsonObject, json.loads(body))
+            if not isinstance(result, dict):
+                raise OllamaError(f"Expected an object from {path}", retryable=False)
+            return result
         except (OSError, http.client.HTTPException, json.JSONDecodeError) as error:
             raise OllamaError(f"cannot reach Ollama at {self._base_url}: {error}", retryable=True) from error
         finally:
             connection.close()
+
+
+def model_info(client: OllamaClient, model: str) -> JsonObject:
+    """Keep the model's advertised limits separate from its current runner allocation."""
+    for attempt in range(len(RETRY_DELAYS_SECONDS) + 1):
+        try:
+            shown = client.show(model)
+            loaded = client.get("/api/ps").get("models")
+            break
+        except OllamaError as error:
+            if not error.retryable or attempt == len(RETRY_DELAYS_SECONDS):
+                raise
+            log.warning("retrying model info", extra={"model": model, "attempt": attempt + 1, "error": str(error)})
+            time.sleep(RETRY_DELAYS_SECONDS[attempt])
+    if not isinstance(loaded, list):
+        raise OllamaError("Missing model list in /api/ps", retryable=False)
+    runtime = next((row for row in loaded if isinstance(row, dict)
+                    and row.get("name") in (model, f"{model}:latest")), None)
+    details = shown.get("details")
+    metadata = shown.get("model_info")
+    if not isinstance(details, dict) or not isinstance(metadata, dict):
+        raise OllamaError(f"Missing model details for {model} in /api/show", retryable=False)
+    architecture = metadata.get("general.architecture")
+    return {
+        "model": model,
+        "family": details.get("family"),
+        "size": details.get("parameter_size"),
+        "quantization": details.get("quantization_level"),
+        "capabilities": shown.get("capabilities"),
+        "parameters": shown.get("parameters"),
+        "model_context": metadata.get(f"{architecture}.context_length"),
+        "loaded": runtime is not None,
+        "active_context": runtime.get("context_length") if runtime else None,
+    }
 
 
 def _collect(

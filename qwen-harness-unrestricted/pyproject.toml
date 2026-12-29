@@ -1,0 +1,39 @@
+[project]
+name = "qwen-harness"
+version = "0.3.0"
+description = "Local web workspace for long-running agents on Ollama, with a live execution graph."
+requires-python = ">=3.12"
+dependencies = [
+    "jsonschema>=4.21",
+    "matplotlib>=3.8",
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "playwright>=1.49",
+    "pyyaml>=6.0",
+    "yfinance>=0.2.50",
+]
+
+[dependency-groups]
+dev = ["mypy>=1.11", "ruff>=0.6", "types-jsonschema", "types-pyyaml"]
+
+[project.scripts]
+measurement = "qwen_harness.measurement.__main__:main"
+qwen-harness = "qwen_harness.web.server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["qwen_harness*"]
+
+[tool.setuptools.package-data]
+qwen_harness = ["web/static/**/*"]
+
+[tool.mypy]
+strict = true
+files = ["qwen_harness", "plugins", "checks"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["data", "benchmark_results", "experiments"]

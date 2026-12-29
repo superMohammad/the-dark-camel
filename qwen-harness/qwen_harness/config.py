@@ -27,6 +27,7 @@ DEFAULT_SPEC: JsonObject = {
     "max_turns": None,
     "max_tool_calls_per_turn": None,
     "compact_at_percent": 65,
+    "drift_policy": "warn",
     "max_attempts": 3,
     "same_result_limit": guard.SAME_RESULT_LIMIT,
     "same_error_limit": guard.SAME_ERROR_LIMIT,
@@ -64,6 +65,7 @@ SPEC_SCHEMA: JsonObject = {
         "max_turns": _OPTIONAL_LIMIT,
         "max_tool_calls_per_turn": _OPTIONAL_LIMIT,
         "compact_at_percent": {"type": "integer", "minimum": 30, "maximum": 80},
+        "drift_policy": {"enum": ["warn", "strict"]},
         "max_attempts": {"type": "integer", "minimum": 1, "maximum": 100},
         "same_result_limit": _GUARD_LIMIT,
         "same_error_limit": _GUARD_LIMIT,
@@ -105,6 +107,7 @@ class JobSpec:
     max_turns: int | None
     max_tool_calls_per_turn: int | None
     compact_at_percent: int
+    drift_policy: str  # "warn": note a changed environment on resume and continue; "strict": refuse to resume
     max_attempts: int
     same_result_limit: int
     same_error_limit: int

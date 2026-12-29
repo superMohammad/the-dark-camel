@@ -221,6 +221,7 @@ class RunManager:
             raise RunConflict("this run is already active")
         if run.status == "done":
             raise RunConflict("this run is already finished")
+        self._check_drift(run)
         database = state.connect(self._folder / run_id / "state.db")
         try:
             state.reopen(database, answer)
@@ -231,6 +232,25 @@ class RunManager:
         queued = replace(run, status="queued", ended=None, message="")
         self._enqueue(queued)
         return queued
+
+    def _check_drift(self, run: Run) -> None:
+        """Compare the environment now against the run's manifest. 'warn' records what changed and continues;
+        'strict' refuses the resume so a changed run cannot be mistaken for a controlled continuation."""
+        stored = provenance.read(self._folder / run.id)
+        if stored is None:
+            return
+        spec = parse_spec(run.spec, {})
+        agent = pick_agent(load_catalog(self._project), spec.agent)
+        current = provenance.build(self._project, run.id, run.created, spec, run.spec, agent.settings, agent.checks)
+        changes = provenance.drift(stored, current)
+        if not changes:
+            return
+        listed = ", ".join(changes)
+        if spec.drift_policy == "strict":
+            raise RunConflict(f"this run will not continue under the strict drift policy: {listed} changed since it started")
+        trace = Trace(self.trace_path(run.id))
+        trace.note("setup", "The environment changed since this run started", trace.last_id(),
+                   f"Changed: {listed}.", "Continuing anyway because the drift policy is 'warn'.")
 
     def _work(self) -> None:
         while True:

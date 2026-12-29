@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fake_ollama import submit
+from fake_ollama import call, submit
 from test_app import AppCase
 
 from qwen_harness import provenance, state
@@ -63,6 +63,20 @@ class ManifestTests(unittest.TestCase):
         theirs = provenance.build(PROJECT, "run-y", 123.0, other_spec, RAW, {}, ("plain",))
         self.assertNotEqual(mine["configuration"]["effective"]["seed"], theirs["configuration"]["effective"]["seed"])
 
+    def test_drift_reports_only_real_changes(self) -> None:
+        manifest = self._build()
+        self.assertEqual(provenance.drift(manifest, manifest), [])
+        changed = json.loads(json.dumps(manifest))
+        changed["evaluation"]["criteria_fingerprint"] = "something-else"
+        self.assertEqual(provenance.drift(manifest, changed), ["the checks or review criteria"])
+
+    def test_an_unknown_value_is_not_counted_as_drift(self) -> None:
+        known = json.loads(json.dumps(self._build()))
+        known["model"]["digest"] = "abc123"
+        unknown = json.loads(json.dumps(known))
+        unknown["model"]["digest"] = None  # Ollama unreachable at resume must not look like a changed model
+        self.assertEqual(provenance.drift(known, unknown), [])
+
 
 class ManifestWrittenOnCreate(AppCase):
     def test_creating_a_run_writes_its_manifest(self) -> None:
@@ -75,6 +89,38 @@ class ManifestWrittenOnCreate(AppCase):
         self.assertEqual(manifest["experiment"]["run_id"], run_id)
         self.assertEqual(manifest["configuration"]["effective"]["seed"], 42)
         self.finished(run_id)
+
+
+class DriftOnResume(AppCase):
+    """When a job is continued after its checks or model changed, the manifest makes that visible, and a
+    strict policy refuses the resume rather than let a changed run pass for a controlled one."""
+
+    def _blocked_run(self, **settings: object) -> str:
+        self.model(lambda body, n: {"calls": [call("report_blocked", reason="x", tried=["y"], need="z")]})
+        run_id = self.launch("do it", **settings)
+        self.assertEqual(self.finished(run_id)["status"], "blocked")
+        return run_id
+
+    def _tamper_criteria(self, run_id: str) -> None:
+        path = self.manager.trace_path(run_id).parent / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["evaluation"]["criteria_fingerprint"] = "changed-since-start"
+        path.write_text(json.dumps(manifest))
+
+    def test_warn_policy_notes_the_change_and_still_continues(self) -> None:
+        run_id = self._blocked_run()
+        self._tamper_criteria(run_id)
+        status, _ = self.api("POST", f"/api/runs/{run_id}/resume", {"answer": "go"})
+        self.assertEqual(status, 200)
+        self.finished(run_id)
+        self.assertIn("The environment changed since this run started", [node.title for node in self.nodes(run_id)])
+
+    def test_strict_policy_refuses_the_resume(self) -> None:
+        run_id = self._blocked_run(drift_policy="strict")
+        self._tamper_criteria(run_id)
+        status, error = self.api("POST", f"/api/runs/{run_id}/resume", {"answer": "go"})
+        self.assertEqual(status, 409)
+        self.assertIn("strict drift policy", error["error"])
 
 
 if __name__ == "__main__":

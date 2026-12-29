@@ -155,6 +155,37 @@ def write(
     path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
 
+# Environment fields that, if they change between a run starting and resuming, mean the continued run no
+# longer matches the one the manifest describes. Each is (label, path-into-the-manifest).
+_DRIFT_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("the source-control commit", ("source_control", "commit")),
+    ("uncommitted code changes", ("source_control", "uncommitted_fingerprint")),
+    ("the model digest", ("model", "digest")),
+    ("the dependencies (uv.lock)", ("dependencies", "uv_lock_sha256")),
+    ("the checks or review criteria", ("evaluation", "criteria_fingerprint")),
+)
+
+
+def _dig(manifest: Mapping[str, Json], path: tuple[str, ...]) -> Json:
+    value: Json = cast(Json, manifest)
+    for key in path:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value
+
+
+def drift(stored: Mapping[str, Json], current: Mapping[str, Json]) -> list[str]:
+    """What changed between the stored manifest and a fresh one. A value that is unknown on either side is
+    not counted as drift, so Ollama being briefly unreachable at resume does not look like a changed model."""
+    changes: list[str] = []
+    for label, path in _DRIFT_FIELDS:
+        was, now = _dig(stored, path), _dig(current, path)
+        if was is not None and now is not None and was != now:
+            changes.append(label)
+    return changes
+
+
 def read(folder: Path) -> JsonObject | None:
     try:
         return cast(JsonObject, json.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8")))

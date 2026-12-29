@@ -271,7 +271,7 @@ def evaluate(data: bytes, reference: bytes, mode: Mode, model: str | None) -> Js
     if model is not None:
         if not model.strip() or "cloud" in model.lower():
             raise ValueError("Choose an installed local judge model")
-        options = ChatOptions(model, 32768, 2048, False, 0.0, 180)
+        options = ChatOptions(model, 32768, 2048, False, 0.0, None, 180)
         client = OllamaClient(str(DEFAULT_SPEC["base_url"]))
         try:
             identity = local_model(model)

@@ -226,6 +226,7 @@ def _options(spec: JobSpec) -> ChatOptions:
         max_output_tokens=spec.max_output_tokens,
         whole_model_on_gpu=spec.whole_model_on_gpu,
         temperature=spec.temperature,
+        seed=spec.seed,
         timeout_seconds=spec.request_timeout_seconds,
     )
 

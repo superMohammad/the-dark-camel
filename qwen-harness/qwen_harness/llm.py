@@ -41,6 +41,7 @@ class ChatOptions:
     max_output_tokens: int
     whole_model_on_gpu: bool
     temperature: float
+    seed: int | None
     timeout_seconds: int
 
 
@@ -106,6 +107,7 @@ class OllamaClient:
                 "num_ctx": options.context_window,
                 "num_predict": options.max_output_tokens,
                 "temperature": options.temperature,
+                **({"seed": options.seed} if options.seed is not None else {}),
                 **({"num_gpu": ALL_LAYERS} if options.whole_model_on_gpu else {}),
             },
         }

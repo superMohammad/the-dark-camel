@@ -19,6 +19,7 @@ DEFAULT_SPEC: JsonObject = {
     "max_output_tokens": 16384,
     "whole_model_on_gpu": True,
     "temperature": 0.6,
+    "seed": None,
     "thinking": True,
     "request_timeout_seconds": 6 * 3600,
     "max_thinking_tokens": 6000,
@@ -55,6 +56,7 @@ SPEC_SCHEMA: JsonObject = {
         "max_output_tokens": {"type": "integer", "minimum": 256},
         "whole_model_on_gpu": {"type": "boolean"},
         "temperature": {"type": "number", "minimum": 0, "maximum": 2},
+        "seed": {"type": ["integer", "null"], "minimum": 0},
         "thinking": {"type": "boolean"},
         "request_timeout_seconds": {"type": "integer", "minimum": 10},
         "max_thinking_tokens": {"type": ["integer", "null"], "minimum": 200},
@@ -95,6 +97,7 @@ class JobSpec:
     max_output_tokens: int
     whole_model_on_gpu: bool
     temperature: float
+    seed: int | None  # a fixed seed aids repeatability but does not alone make generation deterministic
     thinking: bool
     request_timeout_seconds: int
     max_thinking_tokens: int | None

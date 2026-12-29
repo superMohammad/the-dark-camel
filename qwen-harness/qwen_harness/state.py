@@ -9,16 +9,21 @@ from typing import Literal, cast
 
 from qwen_harness.jsontypes import JsonObject
 
-type StepStatus = Literal["open", "running", "verified", "failed", "blocked"]
+type StepStatus = Literal["open", "running", "verified", "failed", "blocked", "disputed"]
+type DoneStatus = Literal["verified", "disputed"]
+
+# A step that is settled and must not run again: a clean pass, or one accepted with the reviewer's
+# objections unresolved. Both let the job finish; only "verified" means review passed.
+DONE: tuple[StepStatus, ...] = ("verified", "disputed")
 
 # The latest schema the running build writes. Bump it and add a _MIGRATIONS entry for every schema change.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS steps (
   id INTEGER PRIMARY KEY,
   content TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'running', 'verified', 'failed', 'blocked')),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'running', 'verified', 'failed', 'blocked', 'disputed')),
   attempts INTEGER NOT NULL DEFAULT 0,
   result TEXT
 );
@@ -35,8 +40,23 @@ CREATE TABLE IF NOT EXISTS conversation (
 );
 """
 
+def _add_disputed_status(db: sqlite3.Connection) -> None:
+    """v1 -> v2: widen the steps status check to allow 'disputed'. SQLite cannot alter a CHECK, so the
+    table is rebuilt (foreign keys are off during migration, so rebuilding a referenced table is safe)."""
+    db.executescript(
+        "CREATE TABLE steps_v2 ("
+        "  id INTEGER PRIMARY KEY, content TEXT NOT NULL,"
+        "  status TEXT NOT NULL DEFAULT 'open'"
+        "  CHECK (status IN ('open', 'running', 'verified', 'failed', 'blocked', 'disputed')),"
+        "  attempts INTEGER NOT NULL DEFAULT 0, result TEXT);"
+        "INSERT INTO steps_v2 (id, content, status, attempts, result) SELECT id, content, status, attempts, result FROM steps;"
+        "DROP TABLE steps;"
+        "ALTER TABLE steps_v2 RENAME TO steps;"
+    )
+
+
 # target version -> a function that upgrades a database from the previous version in one transaction.
-_MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {}
+_MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {2: _add_disputed_status}
 
 
 class StateError(RuntimeError):
@@ -77,13 +97,17 @@ def connect(path: Path) -> sqlite3.Connection:
     except Exception:
         db.close()
         raise
+    db.execute("PRAGMA foreign_keys = ON")
     return db
 
 
 def _prepare(db: sqlite3.Connection, path: Path) -> None:
-    """Bring the database to SCHEMA_VERSION, or refuse it rather than touch data it does not understand."""
+    """Bring the database to SCHEMA_VERSION, or refuse it rather than touch data it does not understand.
+
+    Foreign keys stay off here (SQLite's own advice for rebuilding a referenced table during migration);
+    connect turns them on for the returned connection.
+    """
     try:
-        db.execute("PRAGMA foreign_keys = ON")
         db.execute("PRAGMA journal_mode = WAL")
         version = cast(int, db.execute("PRAGMA user_version").fetchone()[0])
     except sqlite3.DatabaseError as error:
@@ -132,10 +156,10 @@ def steps(db: sqlite3.Connection) -> list[Step]:
 
 
 def claim_next(db: sqlite3.Connection) -> Step | None:
-    """The first unfinished step. One that was already running keeps its attempt number, because it is a resume."""
+    """The first unsettled step. One that was already running keeps its attempt number, because it is a resume."""
     row = db.execute(
         "UPDATE steps SET attempts = attempts + (status = 'open'), status = 'running'"
-        " WHERE id = (SELECT id FROM steps WHERE status != 'verified' ORDER BY id LIMIT 1)"
+        " WHERE id = (SELECT id FROM steps WHERE status NOT IN ('verified', 'disputed') ORDER BY id LIMIT 1)"
         " AND status IN ('open', 'running') RETURNING *"
     ).fetchone()
     return _step(row) if row else None
@@ -149,10 +173,11 @@ def _keep(db: sqlite3.Connection, between_tasks: bool, session: JsonObject) -> N
     )
 
 
-def finish(db: sqlite3.Connection, step_id: int, result: JsonObject, session: JsonObject) -> None:
+def finish(db: sqlite3.Connection, step_id: int, result: JsonObject, session: JsonObject, status: DoneStatus) -> None:
+    """status is 'verified' when the result passed review, or 'disputed' when it was taken with the reviewer's objections unresolved."""
     db.execute("BEGIN IMMEDIATE")
     try:
-        db.execute("UPDATE steps SET status = 'verified', result = ? WHERE id = ?", (json.dumps(result), step_id))
+        db.execute("UPDATE steps SET status = ?, result = ? WHERE id = ?", (status, json.dumps(result), step_id))
         _keep(db, True, session)
         db.execute("COMMIT")
     except sqlite3.Error:
@@ -175,7 +200,7 @@ def settle(db: sqlite3.Connection, step_id: int, status: StepStatus, kind: NoteK
 
 def reopen(db: sqlite3.Connection, answer: str) -> None:
     """The person pressed Continue, and may have added something the model asked for."""
-    row = db.execute("SELECT id FROM steps WHERE status != 'verified' ORDER BY id LIMIT 1").fetchone()
+    row = db.execute("SELECT id FROM steps WHERE status NOT IN ('verified', 'disputed') ORDER BY id LIMIT 1").fetchone()
     if row and answer:
         db.execute("INSERT INTO notes (step_id, kind, text) VALUES (?, 'answer', ?)", (row["id"], answer))
         db.execute("UPDATE steps SET status = 'open', attempts = 0 WHERE id = ?", (row["id"],))

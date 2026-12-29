@@ -8,6 +8,23 @@ from pathlib import Path
 
 from qwen_harness import state
 
+# The schema as it was at version 1, whose steps status CHECK did not yet allow 'disputed'.
+V1_SCHEMA = """
+CREATE TABLE steps (
+  id INTEGER PRIMARY KEY,
+  content TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'running', 'verified', 'failed', 'blocked')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  result TEXT
+);
+CREATE TABLE notes (
+  id INTEGER PRIMARY KEY,
+  step_id INTEGER NOT NULL REFERENCES steps(id),
+  kind TEXT NOT NULL CHECK (kind IN ('failed', 'blocked', 'answer')),
+  text TEXT NOT NULL
+);
+"""
+
 
 class SchemaVersionTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -57,6 +74,26 @@ class SchemaVersionTests(unittest.TestCase):
         with self.assertRaises(state.StateError):
             state.connect(path)
         self.assertEqual(self._version(path), state.SCHEMA_VERSION + 1)
+
+    def test_migration_to_v2_allows_disputed_and_keeps_rows(self) -> None:
+        path = self.folder / "v1.db"
+        raw = sqlite3.connect(path)
+        raw.executescript(V1_SCHEMA)
+        raw.execute("INSERT INTO steps (content, status) VALUES ('kept', 'verified')")
+        raw.execute("INSERT INTO notes (step_id, kind, text) VALUES (1, 'failed', 'a note')")
+        raw.execute("PRAGMA user_version = 1")
+        raw.commit()
+        raw.close()
+
+        db = state.connect(path)
+        try:
+            self.assertEqual({(s.content, s.status) for s in state.steps(db)}, {("kept", "verified")})
+            self.assertEqual([n.text for n in state.notes(db, 1)], ["a note"])  # the FK child survived the rebuild
+            db.execute("INSERT INTO steps (content, status) VALUES ('new', 'disputed')")  # the new status is now allowed
+            self.assertEqual({(s.content, s.status) for s in state.steps(db)}, {("kept", "verified"), ("new", "disputed")})
+        finally:
+            db.close()
+        self.assertEqual(self._version(path), state.SCHEMA_VERSION)
 
     def test_an_unreadable_file_is_refused_not_deleted(self) -> None:
         path = self.folder / "corrupt.db"

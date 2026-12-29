@@ -94,6 +94,7 @@ class Outcome:
     result: JsonObject | None
     text: str
     state: SessionState
+    disputed: bool  # only an accepted outcome can be disputed: taken with the reviewer's objections unresolved
 
 
 @dataclass(frozen=True)
@@ -472,27 +473,30 @@ def _run_check(setup: SessionSetup, state: SessionState, check: Check, result: J
     return problems, node
 
 
-def _check_result(setup: SessionSetup, state: SessionState, call: ToolCall, parent: str) -> tuple[list[str], SessionState]:
-    """Cheap checks first. The first one that objects sends the result back."""
+def _check_result(setup: SessionSetup, state: SessionState, call: ToolCall, parent: str) -> tuple[list[str], SessionState, bool]:
+    """Cheap checks first. The first one that objects sends the result back. The third element is True when
+    a model review was skipped at the objection limit, so the result is accepted but disputed, not verified."""
     node = setup.trace.open("check", "Checking the result", (parent,), pretty(call.arguments), {"step": setup.label})
     problems = result_problems(call.arguments, setup.result_schema, setup.workspace, state.urls)
     if problems:
         setup.trace.close(node, "problem", "Sent back to be fixed", "\n".join(f"• {item}" for item in problems), {})
-        return problems, replace(state, parents=(*state.parents, node))
+        return problems, replace(state, parents=(*state.parents, node)), False
     explained = "The result is complete, every listed file exists and every listed web address was really visited."
     if not setup.checks:
         explained += " No further check is set for this kind of job, so read the conclusions with care."
     setup.trace.close(node, "ok", "Complete and honest about files", explained, {})
+    disputed = False
     for check in sorted(setup.checks, key=lambda item: item.by_model):
         if check.by_model and state.objections >= MAX_REVIEW_OBJECTIONS:
-            text = "The reviewer already objected twice. The result is taken as it is, read the last objections above."
+            disputed = True
+            text = "The reviewer already objected twice. The result is taken as it is but recorded as disputed; read the last objections above."
             node = setup.trace.note("check", f"Check: {check.name.replace('_', ' ')} skipped", (node,), "", text)
             continue
         problems, node = _run_check(setup, state, check, call.arguments, node)
         if problems:
             objections = state.objections + (1 if check.by_model else 0)
-            return problems, replace(state, objections=objections, parents=(*state.parents, node))
-    return [], replace(state, parents=(*state.parents, node))
+            return problems, replace(state, objections=objections, parents=(*state.parents, node)), False
+    return [], replace(state, parents=(*state.parents, node)), disputed
 
 
 def _summary(setup: SessionSetup, state: SessionState, messages: Sequence[Message], node: str, archive: str) -> str:
@@ -629,17 +633,17 @@ def run_session(setup: SessionSetup, initial: SessionState) -> Outcome:
         deadline = setup.budget.deadline
         if deadline is not None and time.monotonic() >= deadline:
             minutes = max(round((deadline - setup.started_monotonic) / 60), 1)
-            return Outcome("out_of_time", None, f"Reached the job time limit of {minutes} minutes.", state)
+            return Outcome("out_of_time", None, f"Reached the job time limit of {minutes} minutes.", state, False)
         if spec.max_turns is not None and state.turn >= spec.max_turns:
-            return Outcome("failed", None, f"Reached your limit of {spec.max_turns} turns without a result.", state)
+            return Outcome("failed", None, f"Reached your limit of {spec.max_turns} turns without a result.", state, False)
         if guard.should_stop(state.warned_at, state.turn, spec.stuck_limit):
             reason = "Kept repeating itself after several warnings, so this attempt was stopped."
-            return Outcome("stuck", None, reason, state)
+            return Outcome("stuck", None, reason, state, False)
         if used_tokens(setup, state) >= spec.compact_at_percent / 100 * spec.context_window:
             state = _compact(setup, state)
             setup.save(state)
             if used_tokens(setup, state) >= spec.context_window:
-                return Outcome("failed", None, "The task text alone does not fit in the memory window.", state)
+                return Outcome("failed", None, "The task text alone does not fit in the memory window.", state, False)
         left = None if state.wrapping_up else _time_left(setup, state, slowest)
         if left is not None:
             message = text_message("user", fill(setup.prompts["wrap_up"], {"left": left}))
@@ -658,7 +662,7 @@ def run_session(setup: SessionSetup, initial: SessionState) -> Outcome:
         if not calls:
             state = _without_action(setup, state, reply)
             if state.stalls >= MAX_STALLS:
-                return Outcome("stuck", None, f"Replied {MAX_STALLS} times in a row without doing anything.", state)
+                return Outcome("stuck", None, f"Replied {MAX_STALLS} times in a row without doing anything.", state, False)
             setup.save(state)
             continue
 
@@ -674,12 +678,16 @@ def run_session(setup: SessionSetup, initial: SessionState) -> Outcome:
                 skipped = f"Not run: only {allowed} tool calls are allowed per turn. Ask again if still needed."
                 state = _add(state, tool_message(call, skipped), state.parents or (parent,))
             elif call.name == SUBMIT:
-                problems, state = _check_result(setup, state, call, parent)
+                problems, state, disputed = _check_result(setup, state, call, parent)
                 if not problems:
-                    state = _add(state, tool_message(call, "Accepted."), state.parents)
-                    return Outcome("accepted", call.arguments, "", state)
+                    note = (
+                        "Accepted, but the reviewer's objections above are unresolved; recorded as disputed."
+                        if disputed else "Accepted."
+                    )
+                    state = _add(state, tool_message(call, note), state.parents)
+                    return Outcome("accepted", call.arguments, "", state, disputed)
                 if state.rejections + 1 >= MAX_REJECTIONS:
-                    return Outcome("failed", None, "The result kept failing its checks: " + "; ".join(problems), state)
+                    return Outcome("failed", None, "The result kept failing its checks: " + "; ".join(problems), state, False)
                 listed = "\n".join(f"- {item}" for item in problems)
                 message = tool_message(call, fill(setup.prompts["rejected"], {"problems": listed}))
                 state = _add(replace(state, rejections=state.rejections + 1), message, state.parents)
@@ -687,7 +695,7 @@ def run_session(setup: SessionSetup, initial: SessionState) -> Outcome:
                 blocked, state = _report_blocked(setup, state, call, parent)
                 if blocked:
                     text = f"{call.arguments['reason']}\n\nWhat it needs from you: {call.arguments['need']}"
-                    return Outcome("blocked", None, text, state)
+                    return Outcome("blocked", None, text, state, False)
             elif state.wrapping_up and _is_last_call(setup, state):
                 event("call_skipped", {"key": key, "reason": "last_call"})
                 state = _add(state, tool_message(call, setup.prompts["last_call"]), state.parents or (parent,))

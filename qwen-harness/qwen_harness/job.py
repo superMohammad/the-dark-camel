@@ -202,7 +202,7 @@ def _work(job: JobContext, current: JobState) -> tuple[Phase, JobState]:
         # Nothing is settled: Continue picks up exactly here with a new clock.
         return "done", replace(current, outcome=outcome, parents=outcome.state.parents)
     if outcome.kind == "accepted" and outcome.result is not None:
-        state.finish(job.db, step.id, outcome.result, conversation)
+        state.finish(job.db, step.id, outcome.result, conversation, "disputed" if outcome.disputed else "verified")
     elif outcome.kind == "blocked":
         state.settle(job.db, step.id, "blocked", "blocked", outcome.text, conversation)
         return "done", replace(current, outcome=outcome, parents=outcome.state.parents)
@@ -249,7 +249,7 @@ def run_job(job: JobContext) -> JobResult:
         phase, current = NODES[phase](job, current)
     steps = state.steps(job.db)
     results = tuple(step.result for step in steps if step.result is not None)
-    unfinished = next((step for step in steps if step.status != "verified"), None)
+    unfinished = next((step for step in steps if step.status not in state.DONE), None)
     if unfinished is None:
         node = job.trace.open("finish", "Finished", current.parents, "", {})
         job.trace.close(node, "ok", "Finished", pretty(results[-1]), {})

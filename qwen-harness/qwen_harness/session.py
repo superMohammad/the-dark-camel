@@ -107,7 +107,8 @@ class SessionSetup:
     workspace: Workspace
     check_workspace: Workspace
     budget: Budget
-    started: float
+    started: float  # wall-clock epoch of the run, for display only
+    started_monotonic: float  # monotonic anchor for the run, for elapsed time and the job deadline
     trace: Trace
     cancel: CancelToken
     live: Live
@@ -587,9 +588,9 @@ def _time_left(setup: SessionSetup, state: SessionState, slowest: float) -> str 
         return f"{limit - state.turn} turns"
     deadline = setup.budget.deadline
     if deadline is not None:
-        left = deadline - time.time()
+        left = deadline - time.monotonic()
         # One long turn can jump over the last tenth, so there must also be room for a slow turn.
-        if left <= max((1 - WRAP_UP_SHARE) * (deadline - setup.started), SLOW_TURN_MARGIN * slowest):
+        if left <= max((1 - WRAP_UP_SHARE) * (deadline - setup.started_monotonic), SLOW_TURN_MARGIN * slowest):
             return f"{max(round(left / 60), 1)} minutes"
     return None
 
@@ -600,7 +601,7 @@ def _is_last_call(setup: SessionSetup, state: SessionState) -> bool:
     if limit is not None and limit > WRAP_UP_TURNS and state.turn >= limit - 1:
         return True
     deadline = setup.budget.deadline
-    return deadline is not None and deadline - time.time() <= LAST_CALL_SHARE * (deadline - setup.started)
+    return deadline is not None and deadline - time.monotonic() <= LAST_CALL_SHARE * (deadline - setup.started_monotonic)
 
 
 def _report_blocked(setup: SessionSetup, state: SessionState, call: ToolCall, parent: str) -> tuple[bool, SessionState]:
@@ -626,9 +627,9 @@ def run_session(setup: SessionSetup, initial: SessionState) -> Outcome:
     while True:
         setup.cancel.check()
         deadline = setup.budget.deadline
-        if deadline is not None and time.time() >= deadline:
-            minutes = max(round((deadline - setup.started) / 60), 1)
-            return Outcome("out_of_time", None, f"Reached your limit of {minutes} minutes.", state)
+        if deadline is not None and time.monotonic() >= deadline:
+            minutes = max(round((deadline - setup.started_monotonic) / 60), 1)
+            return Outcome("out_of_time", None, f"Reached the job time limit of {minutes} minutes.", state)
         if spec.max_turns is not None and state.turn >= spec.max_turns:
             return Outcome("failed", None, f"Reached your limit of {spec.max_turns} turns without a result.", state)
         if guard.should_stop(state.warned_at, state.turn, spec.stuck_limit):
@@ -644,9 +645,9 @@ def run_session(setup: SessionSetup, initial: SessionState) -> Outcome:
             message = text_message("user", fill(setup.prompts["wrap_up"], {"left": left}))
             state = _add(replace(state, wrapping_up=True), message, state.parents)
 
-        turn_started = time.time()
+        turn_started = time.monotonic()
         reply, state = _think(setup, state, specs)
-        slowest = max(slowest, time.time() - turn_started)
+        slowest = max(slowest, time.monotonic() - turn_started)
         for i, requested in enumerate(reply.message.tool_calls):
             identity = f"{state.parents[0]}/{i}"
             event("call_requested", {"key": identity, "control": requested.name in (SUBMIT, BLOCKED),

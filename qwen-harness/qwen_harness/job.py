@@ -48,7 +48,8 @@ class JobContext:
     spec: JobSpec
     catalog: Catalog
     agent: Agent
-    started: float
+    started: float  # wall-clock epoch, for display only
+    started_monotonic: float  # monotonic anchor, for elapsed time and the job deadline
     client: OllamaClient
     db: sqlite3.Connection
     workspace: Workspace
@@ -156,6 +157,7 @@ def _setup(job: JobContext, step: state.Step) -> SessionSetup:
                           readonly_paths=job.agent.readonly_paths),
         check_workspace=job.workspace,
         started=job.started,
+        started_monotonic=job.started_monotonic,
         budget=job.budget,
         trace=job.trace,
         cancel=job.cancel,

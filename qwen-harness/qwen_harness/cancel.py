@@ -48,10 +48,11 @@ class CancelToken:
 
 
 class Budget:
-    """The wall-clock deadline of a run, which another thread may move while the run is working.
+    """The job-deadline of a run, which another thread may move while the run is working.
 
-    The deadline is seconds since the epoch, or None for no limit. The running step reads it once per
-    turn, so a change through the API takes effect at the next turn boundary.
+    The deadline is a time.monotonic() value, or None for no limit, so it is unaffected by system-clock
+    adjustments. The running step reads it once per turn, so a change through the API takes effect at the
+    next turn boundary.
     """
 
     def __init__(self, deadline: float | None) -> None:

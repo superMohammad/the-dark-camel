@@ -76,7 +76,14 @@ class SpecError(ValueError):
 
 @dataclass(frozen=True)
 class JobSpec:
-    """None in a max_* field means unlimited."""
+    """None in a max_* field means unlimited.
+
+    The job has four distinct time limits, each with its own meaning:
+    - request_timeout_seconds: one model attempt; a stall past it fails that attempt (llm.py).
+    - the retry window: request_timeout_seconds plus the fixed retry delays, the whole model operation (llm.py).
+    - the stall/stuck guard: turns without progress, not a clock (guard.py).
+    - max_minutes: the overall job deadline, measured on a monotonic clock (cancel.Budget, session.run_session).
+    """
 
     agent: str
     goal: str

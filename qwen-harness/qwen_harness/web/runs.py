@@ -75,6 +75,7 @@ class RunManager:
         self._queue: queue.Queue[str] = queue.Queue()
         self._tokens: dict[str, CancelToken] = {}
         self._budgets: dict[str, Budget] = {}
+        self._started_monotonic: dict[str, float] = {}
         self._live: dict[str, LiveText] = {}
         self._resuming: set[str] = set()
         self._runs = self._load()
@@ -194,8 +195,9 @@ class RunManager:
         updated = replace(run, spec={**run.spec, "max_minutes": minutes})
         self._update(updated)
         budget = self._budgets.get(run_id)
-        if budget is not None and run.started is not None:
-            budget.move_to(None if minutes is None else run.started + job.SECONDS_PER_MINUTE * minutes)
+        anchor = self._started_monotonic.get(run_id)
+        if budget is not None and anchor is not None:
+            budget.move_to(None if minutes is None else anchor + job.SECONDS_PER_MINUTE * minutes)
         return updated
 
     def resume(self, run_id: str, answer: str) -> Run:
@@ -246,12 +248,16 @@ class RunManager:
                             log.exception("Cannot persist interruption", extra={"run_id": run_id})
             finally:
                 self._live.pop(run_id, None)
+                self._started_monotonic.pop(run_id, None)
                 self._queue.task_done()
 
     def _execute(self, queued: Run) -> None:
         token = self._tokens[queued.id]
         trace = Trace(self.trace_path(queued.id))
         trace.close_running("ok", "It is this job's turn.")
+        # Wall clock for display; a monotonic anchor measures elapsed time and the job deadline unharmed by
+        # system-clock adjustments. A resume gets a fresh anchor, which is what Continue's fresh clock means.
+        self._started_monotonic[queued.id] = time.monotonic()
         run = replace(queued, status="running", started=time.time())
         self._update(run)
         status: RunStatus
@@ -281,8 +287,9 @@ class RunManager:
         check_ready(catalog, spec)
         step_db = open_database(self._folder / run.id)
         budget = self._budgets[run.id]
+        anchor = self._started_monotonic[run.id]
         minutes = spec.max_minutes
-        budget.move_to(None if minutes is None else cast(float, run.started) + job.SECONDS_PER_MINUTE * minutes)
+        budget.move_to(None if minutes is None else anchor + job.SECONDS_PER_MINUTE * minutes)
 
         def live(node: str, progress: Progress) -> None:
             self._live[run.id] = LiveText(
@@ -301,6 +308,7 @@ class RunManager:
                     catalog=catalog,
                     agent=pick_agent(catalog, spec.agent),
                     started=cast(float, run.started),
+                    started_monotonic=anchor,
                     client=OllamaClient(spec.base_url),
                     db=step_db,
                     workspace=self.workspace(run.id),

@@ -25,6 +25,18 @@ export class GraphView {
     this.buttons = new Map();
     this.clear();
     this.#listen();
+    // Keep the map fitted and centred when its container changes size (panel resize, window resize).
+    if (typeof ResizeObserver !== "undefined") {
+      let last = 0;
+      this.resizer = new ResizeObserver(() => {
+        const now = this.container.clientWidth + this.container.clientHeight;
+        if (now === last) return;
+        last = now;
+        if (this.following) this.fit();
+        else this.onCamera(this.zoom, this.following);
+      });
+      this.resizer.observe(container);
+    }
   }
 
   clear() {

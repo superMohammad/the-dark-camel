@@ -10,7 +10,7 @@
 <body>
 <aside class="rail" id="rail">
   <div class="rail-top">
-    <div class="brand"><img class="brand-mark" src="/static/img/logo-mark-light.png" alt="" width="24" height="24"><span data-i18n="brand">Qwen workspace</span></div>
+    <div class="brand"><img class="brand-mark" src="/static/img/logo-mark-light.png" alt="" width="72" height="72"><span data-i18n="brand">Qwen workspace</span></div>
     <div class="langs" role="group" data-i18n-aria="lang.switch" aria-label="Language">
       <button type="button" id="lang-en" data-lang="en" data-i18n="lang.en">EN</button>
       <button type="button" id="lang-ar" data-lang="ar" data-i18n="lang.ar">عربي</button>
@@ -96,40 +96,82 @@
       <button class="icon menu" id="menu" data-i18n-aria="nav.showJobs" aria-label="Show jobs">☰</button>
       <div class="run-title">
         <h1 id="run-title"></h1>
-        <p id="run-now" role="status"></p>
+        <p class="run-path" id="run-path"></p>
       </div>
-      <dl class="figures">
-        <div><dt data-i18n="run.time">Time</dt><dd id="fig-time">0:00</dd></div>
+      <span class="status-pill" id="status-pill"><span class="sdot" id="status-dot"></span><span id="status-text"></span></span>
+      <dl class="quickstats">
+        <div><dt data-i18n="tiles.elapsed">Elapsed</dt><dd id="fig-time">0:00</dd></div>
         <div><dt data-i18n="run.turns">Turns</dt><dd id="fig-turns">0</dd></div>
         <div><dt data-i18n="run.tools">Tools used</dt><dd id="fig-tools">0</dd></div>
-        <div><dt data-i18n="run.memory">Memory in use</dt><dd id="fig-memory">0%</dd></div>
         <div id="fig-limit-box" hidden><dt data-i18n="run.timeLimit">Time limit</dt><dd><input id="fig-limit" class="limit" type="number" min="1" step="1" inputmode="numeric" placeholder="none" aria-label="Time limit in minutes; empty means no limit" /><span class="unit" data-i18n="run.unitMin">min</span></dd></div>
       </dl>
       <button class="danger" id="stop" hidden data-i18n="run.stop">Stop</button>
       <button class="primary" id="resume" hidden data-i18n="run.continue">Continue</button>
     </header>
-    <div class="run-body">
-      <div class="map">
-        <div class="map-caption"><strong data-i18n="graph.title">Run graph</strong><span class="flow" data-i18n="graph.flow">flow</span></div>
-        <div id="graph" class="graph" tabindex="0" role="application" data-i18n-aria="graph.aria" aria-label="Map of everything the job did. Use the arrow keys to move between steps."></div>
-        <ul class="legend" id="legend"></ul>
-        <div class="tip" id="tip" hidden></div>
-        <div class="zoom">
-          <button class="icon" id="zoom-in" data-i18n-aria="graph.zoomIn" data-i18n-title="graph.zoomIn" aria-label="Zoom in" title="Zoom in">+</button>
-          <output id="zoom-level">100%</output>
-          <button class="icon" id="zoom-out" data-i18n-aria="graph.zoomOut" data-i18n-title="graph.zoomOut" aria-label="Zoom out" title="Zoom out">−</button>
-          <button class="wide" id="zoom-fit" aria-pressed="true" data-i18n="graph.fit" data-i18n-title="graph.fitTitle" title="Keep the whole map in view">Fit</button>
+
+    <div class="canvas">
+      <section class="card now" id="now-card">
+        <div class="now-shimmer"></div>
+        <div class="now-head">
+          <span class="now-step" id="now-step"></span>
+          <span class="now-live" id="now-live"><span class="sdot run"></span><span data-i18n="node.state.running">live</span></span>
         </div>
-      </div>
-      <aside class="panel">
-        <div class="tabs" role="tablist">
-          <button role="tab" id="tab-activity" aria-controls="pane-activity" aria-selected="true" data-i18n="tab.activity">Activity</button>
-          <button role="tab" id="tab-details" aria-controls="pane-details" aria-selected="false" data-i18n="tab.details">Details</button>
-          <button role="tab" id="tab-result" aria-controls="pane-result" aria-selected="false" data-i18n="tab.result">Result</button>
+        <div class="now-body">
+          <span class="now-glyph" id="now-glyph">▸</span>
+          <div class="now-what">
+            <h3 id="now-title"></h3>
+            <p class="now-sub" id="run-now" role="status"></p>
+            <pre class="now-out" id="now-out" dir="ltr" hidden></pre>
+            <div class="now-foot" id="now-foot"></div>
+          </div>
         </div>
-        <div class="pane" id="pane-activity" role="tabpanel" aria-labelledby="tab-activity"><ol id="activity"></ol></div>
-        <div class="pane" id="pane-details" role="tabpanel" aria-labelledby="tab-details" hidden></div>
-        <div class="pane" id="pane-result" role="tabpanel" aria-labelledby="tab-result" hidden></div>
+      </section>
+
+      <section class="card graphcard">
+        <div class="card-h">
+          <h2 data-i18n="graph.title">Run graph</h2>
+          <span class="flow" data-i18n="graph.flow">flow</span>
+          <div class="zoom">
+            <button class="icon" id="zoom-out" data-i18n-aria="graph.zoomOut" data-i18n-title="graph.zoomOut" aria-label="Zoom out" title="Zoom out">−</button>
+            <output id="zoom-level">100%</output>
+            <button class="icon" id="zoom-in" data-i18n-aria="graph.zoomIn" data-i18n-title="graph.zoomIn" aria-label="Zoom in" title="Zoom in">+</button>
+            <button class="wide" id="zoom-fit" aria-pressed="true" data-i18n="graph.fit" data-i18n-title="graph.fitTitle" title="Keep the whole map in view">Fit</button>
+          </div>
+        </div>
+        <div class="graph-wrap">
+          <div id="graph" class="graph" tabindex="0" role="application" data-i18n-aria="graph.aria" aria-label="Map of everything the job did. Use the arrow keys to move between steps."></div>
+          <ul class="legend" id="legend"></ul>
+          <div class="tip" id="tip" hidden></div>
+        </div>
+      </section>
+
+      <aside class="side" id="side">
+        <dl class="tiles" id="tiles"></dl>
+
+        <section class="card panelcard" id="progress-card">
+          <div class="card-h"><h2 data-i18n="prog.title">Progress</h2><span class="r" id="progress-count"></span></div>
+          <div class="seg" id="seg"></div>
+          <div class="cov" id="cov" hidden></div>
+        </section>
+
+        <section class="card panelcard" id="inspector-card">
+          <div class="card-h"><h2 data-i18n="tab.details">Details</h2></div>
+          <div class="pane inspector" id="inspector"></div>
+        </section>
+
+        <section class="card panelcard" id="findings-card">
+          <div class="card-h"><h2 data-i18n="find.title">Findings so far</h2><span class="r" id="findings-count"></span></div>
+          <div class="finds" id="finds"></div>
+        </section>
+
+        <section class="card panelcard" id="evidence-card">
+          <div class="card-h"><h2 data-i18n="ev.title">Evidence saved</h2><span class="r">/work</span></div>
+          <div class="finds evidence" id="evidence"></div>
+        </section>
+
+        <section class="card panelcard" id="report-card">
+          <div class="pane report-slot" id="report-slot"></div>
+        </section>
       </aside>
     </div>
   </section>

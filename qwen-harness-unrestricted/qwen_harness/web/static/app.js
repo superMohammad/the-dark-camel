@@ -17,7 +17,12 @@ const statusText = (status) => t(`status.${status}`);
 const ACTIVE = new Set(["queued", "running"]);
 const KNOWN_RESULT = new Set(["answer", "files", "sources", "confidence", "open_questions", "risks"]);
 
-const app = { catalog: null, run: null, nodes: new Map(), selected: null, live: null, source: null, files: [], filesKey: "", loading: false, touchedTabs: false };
+const SEV_ORDER = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+const app = {
+  catalog: null, run: null, nodes: new Map(), selected: null, live: null, source: null,
+  files: [], filesKey: "", loading: false, report: null, reportChanged: null,
+  samples: { mem: [], turns: [], tools: [] },
+};
 
 const graph = new GraphView($("graph"), {
   colors: {
@@ -319,9 +324,9 @@ async function start(event) {
 function closeRun() {
   app.source?.close();
   clearTimeout(app.retry);
-  Object.assign(app, { source: null, run: null, selected: null, live: null, files: [], filesKey: "", touchedTabs: false });
+  Object.assign(app, { source: null, run: null, selected: null, live: null, files: [], filesKey: "", report: null, reportChanged: null, resultKey: null });
+  app.samples = { mem: [], turns: [], tools: [] };
   app.nodes.clear();
-  $("activity").replaceChildren();
   $("tip").hidden = true;
 }
 
@@ -337,7 +342,7 @@ async function openRun(id) {
   }
   graph.clear();
   app.loading = true;
-  activate("activity");
+  renderInspector();
   renderRun();
   connect(id);
 }
@@ -349,24 +354,20 @@ function connect(id) {
     const node = JSON.parse(event.data);
     app.nodes.set(node.id, node);
     graph.upsert(node);
-    renderActivity(node);
-    if (node.id === app.selected) renderDetails();
+    if (node.id === app.selected) renderInspector();
     schedule();
   });
   source.addEventListener("live", (event) => {
     app.live = JSON.parse(event.data);
-    if (app.live.node === app.selected) renderDetails();
+    if (app.live.node === app.selected) renderInspector();
     schedule();
   });
   source.addEventListener("run", (event) => {
-    const before = app.run.status;
     app.run = JSON.parse(event.data);
     if (app.loading) {
       app.loading = false;
       graph.settle();
     }
-    const ended = !ACTIVE.has(app.run.status);
-    if (ended && !app.touchedTabs && (app.run.status === "done" || ACTIVE.has(before))) activate("result");
     schedule();
     refreshHistory().catch(() => {});
   });
@@ -401,23 +402,37 @@ function nowText() {
   return `${node.title}${summary(node) ? `: ${summary(node)}` : ""}`;
 }
 
+const firstUrl = (text) => (String(text ?? "").match(/https?:\/\/[^\s"'<>]+/) ?? [""])[0];
+const memoryNow = (nodes) => Math.round(nodes.findLast((node) => node.facts.memory_used !== undefined)?.facts.memory_used ?? 0);
+
+function runPath() {
+  const { run } = app;
+  const target = app.report?.target || firstUrl(run.spec.goal || run.spec.steps.join(" "));
+  return [target, run.spec.agent].filter(Boolean).join(" · ");
+}
+
 function renderRun() {
   const { run } = app;
   const nodes = [...app.nodes.values()];
   $("run-title").textContent = run.spec.steps[0];
   $("run-title").title = run.spec.steps.join("\n");
-  $("run-now").textContent = nowText();
-  $("run-now").title = run.message;
+  $("run-path").textContent = runPath();
   $("fig-turns").textContent = nodes.filter((node) => node.type === "think").length;
   $("fig-tools").textContent = nodes.filter((node) => node.type === "tool").length;
-  $("fig-memory").textContent = `${Math.round(nodes.findLast((node) => node.facts.memory_used !== undefined)?.facts.memory_used ?? 0)}%`;
-  $("stop").hidden = !ACTIVE.has(run.status);
+  const active = ACTIVE.has(run.status);
+  $("status-pill").className = `status-pill${active ? " live" : ""}${run.status === "failed" || run.status === "blocked" ? " bad" : ""}`;
+  $("status-text").textContent = statusText(run.status);
+  $("stop").hidden = !active;
   $("resume").hidden = !RESUMABLE.includes(run.status);
-  const live = ACTIVE.has(run.status);
-  $("fig-limit-box").hidden = !live;
-  if (live && document.activeElement !== $("fig-limit")) $("fig-limit").value = run.spec.max_minutes ?? "";
+  $("fig-limit-box").hidden = !active;
+  if (active && document.activeElement !== $("fig-limit")) $("fig-limit").value = run.spec.max_minutes ?? "";
   renderClock();
-  renderResult();
+  renderNow();
+  renderProgress();
+  renderTiles();
+  renderFindings();
+  renderEvidence();
+  renderReportSlot();
   const done = nodes.filter((node) => node.type === "tool" && node.status !== "running").length;
   const key = `${run.id} ${run.status} ${done}`;
   if (key !== app.filesKey) {
@@ -428,14 +443,43 @@ function renderRun() {
 
 function renderClock() {
   const { run } = app;
-  if (run) $("fig-time").textContent = clock(run.started ? (run.ended ?? Date.now() / 1000) - run.started : 0);
+  if (!run) return;
+  $("fig-time").textContent = clock(run.started ? (run.ended ?? Date.now() / 1000) - run.started : 0);
+  if (ACTIVE.has(run.status)) { sample(); renderNow(); }
+}
+
+function sample() {
+  const nodes = [...app.nodes.values()];
+  const push = (arr, value) => { arr.push(value); if (arr.length > 40) arr.shift(); };
+  push(app.samples.mem, memoryNow(nodes));
+  push(app.samples.turns, nodes.filter((node) => node.type === "think").length);
+  push(app.samples.tools, nodes.filter((node) => node.type === "tool").length);
 }
 
 async function refreshFiles(id) {
   const { files } = await api(`/api/runs/${id}/files`);
   if (app.run?.id !== id) return;
   app.files = files;
-  renderResult();
+  loadReport(id).catch(() => {});
+  renderReportSlot();
+  renderEvidence();
+}
+
+/* The structured report.json is the source for the Findings panel and the run path target. */
+async function loadReport(id) {
+  const file = app.files.find((item) => /(^|\/)report\.json$/.test(item.path));
+  if (!file) {
+    if (app.report) { app.report = null; app.reportChanged = null; renderFindings(); }
+    return;
+  }
+  if (file.changed === app.reportChanged) return;
+  const response = await fetch(fileUrl(file));
+  if (!response.ok || app.run?.id !== id) return;
+  app.report = parse(await response.text());
+  app.reportChanged = file.changed;
+  renderFindings();
+  renderProgress();
+  $("run-path").textContent = runPath();
 }
 
 const tail = (text) => (text.length >= 1500 ? `…${text}` : text);
@@ -454,30 +498,150 @@ function summary(node) {
   return "";
 }
 
-function renderActivity(node) {
-  const list = $("activity");
-  const pane = $("pane-activity");
-  const atEnd = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 60;
-  const seconds = node.ended ? node.ended - node.started : null;
-  const button = el("button", { class: node.status, "aria-current": String(node.id === app.selected), onclick: () => select(node.id, true) },
-    el("i", { style: `--c:var(--${TYPES[node.type].color})` }), el("span", {}, node.title),
-    el("time", {}, seconds === null ? t("act.now") : seconds >= 1 ? clock(seconds) : ""),
-    el("small", {}, summary(node)));
-  const old = list.querySelector(`[data-id="${node.id}"]`);
-  if (old) old.replaceChildren(button);
-  else list.append(el("li", { "data-id": node.id }, button));
-  if (atEnd) pane.scrollTop = pane.scrollHeight;
+/* ---------- NOW hero ---------- */
+
+function renderNow() {
+  const { run } = app;
+  const active = ACTIVE.has(run.status);
+  const node = runningNode();
+  $("now-card").classList.toggle("ended", !active);
+  const type = active && node ? node.type : "finish";
+  $("now-glyph").textContent = GLYPH[type] ?? "•";
+  $("now-step").textContent = active ? t("now.label") : statusText(run.status);
+  $("now-title").textContent = active ? (node?.title ?? t("now.working")) : run.spec.steps[0];
+  $("run-now").textContent = nowText();
+  const live = active && node && node.status === "running" && app.live?.node === node.id ? app.live : null;
+  const outText = live ? tail(live.content || live.thinking || "") : "";
+  const out = $("now-out");
+  out.hidden = !outText;
+  if (outText) out.textContent = outText;
+  const nodes = [...app.nodes.values()];
+  const foot = [];
+  if (active && node) foot.push([t("now.onAction"), clock((run.ended ?? Date.now() / 1000) - node.started)]);
+  foot.push([t("run.turns"), String(nodes.filter((item) => item.type === "think").length)]);
+  foot.push([t("tiles.tools"), String(nodes.filter((item) => item.type === "tool").length)]);
+  $("now-foot").replaceChildren(...foot.map(([label, value]) => el("span", {}, label, el("b", {}, value))));
+}
+
+/* ---------- progress ---------- */
+
+function renderProgress() {
+  const tasks = [...app.nodes.values()].filter((node) => node.type === "task");
+  $("progress-count").textContent = tasks.length ? t("prog.steps", { n: tasks.length }) : "";
+  const seg = $("seg");
+  if (!tasks.length) {
+    seg.replaceChildren(el("p", { class: "hint" }, t("prog.waiting")));
+  } else {
+    seg.replaceChildren(...tasks.map((node) => {
+      const state = node.status === "running" ? "run" : node.status === "problem" ? "bad" : "done";
+      const note = node.status === "running" ? statusText("running") : node.status === "problem" ? t("node.state.problem") : statusText("done");
+      return el("div", { class: "s" },
+        el("span", { class: `sdot${state === "run" ? " run" : ""}` }),
+        el("div", { class: `bar ${state}` }, el("i")),
+        el("span", { class: "n", title: node.title }, node.title, el("small", {}, note)));
+    }));
+  }
+  const wstg = [...new Set((app.report?.findings ?? []).map((finding) => finding.wstg).filter(Boolean))];
+  const cov = $("cov");
+  cov.hidden = !wstg.length;
+  if (wstg.length) cov.replaceChildren(...wstg.map((code) => el("span", {}, code)));
+}
+
+/* ---------- metric tiles ---------- */
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svgEl(name, attrs) {
+  const node = document.createElementNS(SVG_NS, name);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+}
+function sparkline(values) {
+  const w = 52, h = 20;
+  const svg = svgEl("svg", { class: "spark", width: w, height: h, viewBox: `0 0 ${w} ${h}` });
+  if (values.length >= 2) {
+    const max = Math.max(...values), min = Math.min(...values), span = max - min || 1;
+    const points = values.map((value, index) => `${(index / (values.length - 1)) * w},${(h - 1.5 - ((value - min) / span) * (h - 3)).toFixed(1)}`).join(" ");
+    svg.append(svgEl("polyline", { points, fill: "none", stroke: "rgba(237,237,237,.35)", "stroke-width": "1.5" }));
+  }
+  return svg;
+}
+function ring(percent) {
+  const svg = svgEl("svg", { class: "ring", width: 34, height: 34, viewBox: "0 0 34 34" });
+  const circ = 2 * Math.PI * 14;
+  svg.append(svgEl("circle", { cx: 17, cy: 17, r: 14, fill: "none", stroke: "rgba(237,237,237,.1)", "stroke-width": "3" }));
+  svg.append(svgEl("circle", {
+    cx: 17, cy: 17, r: 14, fill: "none", stroke: "#ededed", "stroke-width": "3", "stroke-linecap": "round",
+    "stroke-dasharray": circ, "stroke-dashoffset": circ * (1 - Math.max(0, Math.min(100, percent)) / 100), transform: "rotate(-90 17 17)",
+  }));
+  return svg;
+}
+function renderTiles() {
+  const { run } = app;
+  const nodes = [...app.nodes.values()];
+  const elapsed = clock(run.started ? (run.ended ?? Date.now() / 1000) - run.started : 0);
+  const mem = memoryNow(nodes);
+  const turns = nodes.filter((node) => node.type === "think").length;
+  const tools = nodes.filter((node) => node.type === "tool").length;
+  const tile = (label, value, extra) => el("div", { class: "tile" }, el("dt", {}, label), el("dd", {}, value), extra);
+  $("tiles").replaceChildren(
+    tile(t("tiles.elapsed"), el("span", {}, elapsed), null),
+    tile(t("tiles.mem"), el("span", {}, String(mem), el("small", {}, "%")), ring(mem)),
+    tile(t("run.turns"), el("span", {}, String(turns)), sparkline(app.samples.turns)),
+    tile(t("tiles.tools"), el("span", {}, String(tools)), sparkline(app.samples.tools)),
+  );
+}
+
+/* ---------- findings + evidence ---------- */
+
+function renderFindings() {
+  const lang = getLang();
+  const findings = [...(app.report?.findings ?? [])].sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9));
+  $("findings-count").textContent = findings.length ? t("find.confirmed", { n: findings.length }) : "";
+  const box = $("finds");
+  if (!findings.length) {
+    box.replaceChildren(el("p", { class: "empty" }, t("find.none")));
+    return;
+  }
+  box.replaceChildren(...findings.map((finding) => {
+    const title = (finding.title && (finding.title[lang] || finding.title.en)) || finding.id || "";
+    const sub = finding.owasp || (finding.impact && (finding.impact[lang] || finding.impact.en)) || "";
+    return el("div", { class: "find" },
+      el("span", { class: `sev s-${finding.severity}` }, t(`sev.${finding.severity}`)),
+      el("div", { class: "ft" }, el("b", { title }, title), sub ? el("small", {}, sub) : null),
+      finding.wstg ? el("span", { class: "tag" }, finding.wstg) : null);
+  }));
+}
+
+const ext = (path) => (path.split(".").pop() || "").toLowerCase().slice(0, 4);
+function evidenceDesc(path) {
+  if (/(^|\/)shots?\//.test(path)) return "screenshot";
+  if (/(^|\/)pocs?\//.test(path)) return "proof-of-concept";
+  if (/(^|\/)recon\//.test(path)) return "recon output";
+  if (/report\.json$/.test(path)) return "structured report";
+  return "";
+}
+function renderEvidence() {
+  const files = (app.files ?? []).filter((file) => !file.path.endsWith("/")).sort((a, b) => a.path.localeCompare(b.path));
+  const box = $("evidence");
+  if (!files.length) {
+    box.replaceChildren(el("p", { class: "empty" }, t("ev.none")));
+    return;
+  }
+  box.replaceChildren(...files.map((file) => {
+    const name = file.path.replace(/^\/work\//, "");
+    const desc = evidenceDesc(file.path);
+    return el("a", { class: "find filelink", href: fileUrl(file), target: "_blank", rel: "noopener" },
+      el("span", { class: "sev" }, ext(file.path)),
+      el("div", { class: "ft" }, el("b", { title: name }, name), desc ? el("small", {}, desc) : null),
+      el("span", { class: "tag" }, size(file.size)));
+  }));
 }
 
 function select(id, center) {
   app.selected = id;
   graph.select(id, center);
-  for (const item of $("activity").children) item.firstChild.setAttribute("aria-current", String(item.dataset.id === id));
-  renderDetails();
-  if (id) {
-    app.touchedTabs = true;
-    activate("details");
-  }
+  renderInspector();
+  if (id) $("inspector-card").scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
 function argumentBlocks(text) {
@@ -492,8 +656,8 @@ function argumentBlocks(text) {
   ]);
 }
 
-function renderDetails() {
-  const pane = $("pane-details");
+function renderInspector() {
+  const pane = $("inspector");
   const node = app.nodes.get(app.selected);
   if (!node) {
     pane.replaceChildren(el("p", { class: "hint" }, t("detail.choose")));
@@ -581,36 +745,28 @@ function reportBar(run) {
     note);
 }
 
-function renderResult() {
+function renderReportSlot() {
   const { run, files } = app;
   const key = JSON.stringify([run.id, run.status, run.message, run.results, files, getLang()]);
   if (key === app.resultKey) return;
   app.resultKey = key;
-  const charts = files.filter((file) => file.chart);
+  // Genuine chart-tool images only; browser screenshots live in the Evidence panel and the PDF.
+  const charts = files.filter((file) => file.chart && !/(^|\/)shots?\//.test(file.path));
   const steps = run.results.flatMap((result, index) => [
     ...(run.spec.steps.length > 1 ? [el("h2", { class: "step-title" }, t("result.step", { n: index + 1 })), el("p", { class: "step-task", title: run.spec.steps[index] }, run.spec.steps[index])] : []),
     ...renderOneResult(result),
   ]);
-  $("pane-result").replaceChildren(
-    ...[
-      reportBar(run),
-      run.status !== "done" && run.message ? el("p", { class: "notice" }, run.message) : null,
-      RESUMABLE.includes(run.status) ? el("label", { class: "answer" }, run.status === "blocked" ? t("result.yourAnswer") : t("result.optional"),
-        el("textarea", { id: "answer", name: "answer", rows: 3 }), el("span", { class: "hint" }, t("result.continueHint"), el("code", {}, run.folder))) : null,
-      !run.results.length && ACTIVE.has(run.status) ? el("p", { class: "hint" }, t("result.waiting")) : null,
-      ...charts.map((file) => el("a", { class: "chart", href: fileUrl(file), target: "_blank" }, el("img", { src: fileUrl(file), alt: file.path.split("/").at(-1) }))),
-      ...steps,
-      ...(files.length ? [el("h3", {}, t("result.files")), el("ul", { class: "files" }, ...files.map((file) => el("li", {}, link(fileUrl(file), file.path.replace("/work/", "")), el("span", {}, size(file.size)))))] : []),
-    ].filter(Boolean),
-  );
-}
-
-function activate(name) {
-  for (const other of ["activity", "details", "result"]) {
-    $(`tab-${other}`).setAttribute("aria-selected", String(other === name));
-    $(`pane-${other}`).hidden = other !== name;
-  }
-  if (name === "activity") $("pane-activity").scrollTop = $("pane-activity").scrollHeight;
+  const children = [
+    reportBar(run),
+    run.status !== "done" && run.message ? el("p", { class: "notice" }, run.message) : null,
+    RESUMABLE.includes(run.status) ? el("label", { class: "answer" }, run.status === "blocked" ? t("result.yourAnswer") : t("result.optional"),
+      el("textarea", { id: "answer", name: "answer", rows: 3 }), el("span", { class: "hint" }, t("result.continueHint"), el("code", {}, run.folder))) : null,
+    !run.results.length && ACTIVE.has(run.status) ? el("p", { class: "hint" }, t("result.waiting")) : null,
+    ...charts.map((file) => el("a", { class: "chart", href: fileUrl(file), target: "_blank" }, el("img", { src: fileUrl(file), alt: file.path.split("/").at(-1) }))),
+    ...steps,
+  ].filter(Boolean);
+  $("report-slot").replaceChildren(...children);
+  $("report-card").hidden = children.length === 0;
 }
 
 function showTip(node, point) {
@@ -631,8 +787,6 @@ async function act(action) {
     await api(`/api/runs/${id}/${action}`, action === "resume" ? { answer: $("answer")?.value ?? "" } : {});
     if (action === "resume") {
       app.source?.close();
-      app.touchedTabs = false;
-      activate("activity");
       connect(id);
     }
   } catch (error) {
@@ -677,9 +831,8 @@ onLang(() => {
   if (app.run) {
     app.resultKey = null;
     renderRun();
-    renderDetails();
+    renderInspector();
     graph.render();
-    for (const node of app.nodes.values()) renderActivity(node);
   }
   refreshHistory().catch(() => {});
 });
@@ -706,17 +859,6 @@ $("fig-limit").onkeydown = (event) => { if (event.key === "Enter") $("fig-limit"
 $("zoom-in").onclick = () => graph.zoomBy(1.3);
 $("zoom-out").onclick = () => graph.zoomBy(1 / 1.3);
 $("zoom-fit").onclick = () => graph.fit();
-const tabs = ["activity", "details", "result"];
-for (const name of tabs) {
-  $(`tab-${name}`).onclick = () => { app.touchedTabs = true; activate(name); };
-  $(`tab-${name}`).onkeydown = (event) => {
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (!step) return;
-    const next = $(`tab-${tabs[(tabs.indexOf(name) + step + 3) % 3]}`);
-    next.focus();
-    next.click();
-  };
-}
 addEventListener("hashchange", route);
 setInterval(renderClock, 1000);
 setInterval(refreshHealth, 20000);
@@ -728,7 +870,7 @@ renderLegend();
 try {
   app.catalog = await api("/api/catalog");
   buildForm();
-  renderDetails();
+  renderInspector();
   await route();
 } catch (error) {
   $("form-error").textContent = error.message;

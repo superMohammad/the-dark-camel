@@ -201,7 +201,7 @@ class HappyPath(AppCase):
             self.assertTrue(node.parents and set(node.parents) <= known, node)
             self.assertNotEqual(node.status, "running")
         options = self.fake.requests[0]["options"]
-        self.assertEqual((options["num_ctx"], options["num_predict"]), (131072, 16384))
+        self.assertEqual((options["num_ctx"], options["num_predict"]), (114688, 16384))
         self.assertEqual(options["num_gpu"], 999)
         self.assertIs(self.fake.requests[0]["think"], True)
         self.assertEqual([f["path"] for f in self.api("GET", f"/api/runs/{run_id}/files")[1]["files"]], ["/work/a.txt"])
